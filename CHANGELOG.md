@@ -6,6 +6,19 @@ All notable changes to glove are documented here.
 
 ### Added
 
+- **Named LLM targets: `llm: {use: <name>, models: {<name>: …}}`** and
+  `--use <name>` on `glove up`, `glove plan` and `glove check`. Each entry
+  holds any `llm` settings; the chosen one is laid over the rest (mappings such
+  as `harness` merge, other values are replaced, a `null` removes), then
+  checked as before. Entries also come from a user-global library,
+  `~/.glove/profiles/llm.yml` (`models:`); a session entry replaces a library
+  entry of that name. With a `use:`, every entry is checked, chosen or not (a session
+  without one never reads the library, which only you may write); only the chosen
+  one's `api_key` is checked by `glove check` and used at launch. `glove up`
+  records the choice in `.glove/effective.yml`, and `glove plan`/`check` print
+  it (`llm: use <name> (session|library|--use)`). Generic: any extension can
+  opt in with the new manifest key `profiles: {select: <string setting>, from:
+  <map setting>}`. Additive: a flat `llm:` block works as before.
 - **`harness-config` extension** and **`llm`'s `harness` setting**: the
   harness's native config (Pi `settings.json`, Vibe `config.toml`, Claude Code
   `settings.json`), written flat. Model tuning (Pi's `defaultThinkingLevel`,

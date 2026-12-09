@@ -6,7 +6,7 @@ import time
 
 import pytest
 import yaml
-from helpers import command_module, make_session, session_id
+from helpers import command_module, lan_llm, make_session, session_id
 from typer.testing import CliRunner
 
 from glove import registry as reg
@@ -23,6 +23,8 @@ def _no_runtime_probes(request, monkeypatch):
     # `up`'s doctor probes the real runtime; test_up_preflight_refuses_a_failing_extension_check covers it
     if "preflight" not in request.node.name:
         monkeypatch.setattr(up, "preflight", lambda *a: None)
+    if "running_session" not in request.node.name:  # nor whether its harness is running
+        monkeypatch.setattr(up, "clear_stale_harness", lambda *a: None)
     # and it asks the runtime what is running (test_started_* cover that)
     if not request.node.name.startswith("test_started_"):
         monkeypatch.setattr(up, "_started", lambda *a: {})
@@ -129,6 +131,34 @@ def test_up_keeps_what_extensions_resolved_at_plan_time(home, tmp_path, monkeypa
     resolved = yaml.safe_load(eff.read_text())["resolved"]
     assert resolved["extensions"] == {"corp": {"routes": ["10.0.0.0/8"]}} and resolved["model"]
 
+
+
+def test_up_records_the_selected_target(home, tmp_path, monkeypatch):
+    d = make_session(tmp_path / "s", llm=lan_llm(", use: a, models: {a: {model: m-a}, b: {model: m-b}}"))
+    eff = d / ".glove" / "effective.yml"
+    monkeypatch.setattr(up, "launch", lambda cfg, plan, *a, prepare, **k: prepare())
+    monkeypatch.setattr(up, "_resolve_extensions", lambda *a, **k: None)
+    assert runner.invoke(app, ["up", str(d)]).exit_code == 0
+    assert yaml.safe_load(eff.read_text())["resolved"]["use"] == {"llm": {"name": "a", "source": "session"}}
+    assert runner.invoke(app, ["up", str(d), "--use", "b"]).exit_code == 0
+    doc = yaml.safe_load(eff.read_text())
+    assert doc["resolved"]["use"] == {"llm": {"name": "b", "source": "--use"}}
+    assert doc["config"]["extensions"]["llm"]["use"] == "b" and doc["resolved"]["model"]["model"] == "m-b"
+
+
+def test_up_with_another_target_on_a_running_session_is_refused(home, tmp_path, monkeypatch):
+    d = make_session(tmp_path / "s", llm=lan_llm(", use: a, models: {a: {model: m-a}, b: {model: m-b}}"))
+    started, asked = [], []
+    monkeypatch.setattr(up, "launch", lambda *a, **k: started.append(1))
+    monkeypatch.setattr(up, "materialize_plan", lambda *a, **k: pytest.fail(".glove/ rewritten before the refusal"))
+
+    def run(cmd, *a, **k):
+        asked.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, "true\n", "")
+    monkeypatch.setattr(subprocess, "run", run)
+    result = runner.invoke(app, ["up", str(d), "--use", "b"])
+    assert result.exit_code == 1 and "already running" in result.output and "glove down" in result.output
+    assert not started and asked == [f"glove-{session_id(d)}-harness"]
 
 
 def test_up_preflight_refuses_a_failing_extension_check(home, tmp_path, monkeypatch):

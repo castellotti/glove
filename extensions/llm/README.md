@@ -38,6 +38,60 @@ On Claude Code it is `settings.json` (e.g. `env: {ANTHROPIC_DEFAULT_OPUS_MODEL: 
 Settings that are not about the model go in the
 [`harness-config`](../harness-config/README.md) extension; glove merges the two.
 
+## Several models: `use:` and `models:`
+
+A session that switches between servers or models names each target once and
+picks one with `use:` (or `glove up --use <name>` for one launch; `glove plan`
+and `glove check` take `--use` too):
+
+```yaml
+  llm:
+    use: local-big               # a name from `models:` below or from ~/.glove/profiles/llm.yml
+    provider: openai-compatible  # shared by every model; an entry can set its own
+    harness:                     # shared too; an entry's `harness` wins per key
+      defaultThinkingLevel: xhigh
+      compaction: {keepRecentTokens: 30000}
+    models:
+      local-big:
+        location: host
+        endpoint: localhost:8080
+        model: big-model
+        capabilities: {vision: true, context_window: 262144, max_tokens: 65536}
+        api_key: keychain:<service>
+        harness: {compaction: {reserveTokens: 81920}}   # ≥ max_tokens, plus slack
+      lan-server:
+        location: lan
+        endpoint: <host>:8080
+        api_key: keychain:<other-service>
+        harness: {compaction: {reserveTokens: 40000}}
+```
+
+- **The merge.** The chosen entry is laid over the other settings: a mapping
+  (`harness`, a `capabilities` map) merges key by key, anything else (a string,
+  a list, `capabilities: auto`) is replaced, and a `null` removes the key (e.g.
+  `api_key: null` for a server that takes none). The result is checked like a
+  flat `llm:` block, so a missing `provider` is still an error.
+- **A shared library.** Targets used by several sessions go in
+  `~/.glove/profiles/llm.yml` (`$GLOVE_HOME/profiles/llm.yml`), under the same
+  `models:` key, so an entry block copies between the two unchanged. A
+  session's entry **replaces** a library entry of the same name whole (no
+  merge between the two); give a variant its own name instead.
+- **Every entry is checked**, chosen or not, in any session with a `use:`: an
+  unknown key or a bad value in a target you are not using fails `glove check`
+  now, not on the day you switch. A session without `use:` never reads the
+  library, so a typo there breaks only the sessions that use it.
+  An entry may not set `use` or `models`. A library entry holds `api_key`
+  references (`keychain:`/`env:`) only, like the session file. The library and
+  its directory must be writable only by you (it decides where the key goes).
+- **Only the chosen target's key counts.** `glove check` looks up only its
+  Keychain item, and only it reaches the launch.
+- `models:` without `use:` is an error (pick one); the library alone is fine.
+- `glove plan` and `glove check` print the choice, e.g. `llm: use local-big
+  (library)` (the source: `session`, `library` or `--use`). `glove up` records it
+  in `.glove/effective.yml`; when the last launch chose another target (a
+  `--use`), `glove plan`/`check`/`policy` say so and how to pick that one. They always
+  plan the session file's `use:` unless given `--use`.
+
 ## Auth
 
 `api_key` is a reference (`keychain:<service>` or `env:<VAR>`), resolved in

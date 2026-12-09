@@ -64,7 +64,9 @@ COMMANDS = {
     "SESSION_FILE": "str",
     "SessionError": "class(ConfigError)",
     "SubnetTaken": "class(Exception)",
+    "USE": "OptionInfo",
     "VERSION": "str",
+    "apply_use": "(cfg, use: 'str | None') -> 'str | None'",
     "autodetect_provider": "() -> 'str'",
     "build_session_plan": "(cfg: 'Config', *, home_dir: 'str', cwd: 'str | None' = None, uid: 'int | None' = None, "
                           "gid: 'int | None' = None, resume: 'bool' = False, session_id: 'str | None' = None, "
@@ -124,6 +126,8 @@ COMMANDS = {
     "run_teardown": "(sd: 'sdm.SessionDir', sid: 'str', runtime: 'str', given: 'Mapping[str, Any]', *, "
                     "only: 'Collection[str] | None' = None) -> 'list[str]'",
     "session_bind_layer": "(cfg) -> 'str'",
+    "selection_lines": "(sd: 'SessionDir', cfg, plan, used: 'str | None') -> 'list[str]'",
+    "selections": "(cfg, plan, used: 'str | None' = None) -> 'dict[str, dict[str, str]]'",
     "secret_env": "(plan: 'SessionPlan') -> 'dict[str, str]'",
     "secret_refs": "(plan: 'SessionPlan') -> 'list[tuple[str, str]]'",
     "stop": "(sd: 'SessionDir', sid: 'str', provider: 'str | None', *, wipe: 'bool', mark: 'bool' = True) -> 'None'",

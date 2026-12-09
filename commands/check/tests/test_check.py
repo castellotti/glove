@@ -40,3 +40,25 @@ def test_check_asks_the_llm_server_only_from_a_container(home, tmp_path, monkeyp
         result = runner.invoke(app, ["check", str(d), flag])
         assert result.exit_code == 0 and "llm server" not in result.output, result.output
     assert len(asked) == 1
+
+
+TARGETS = lan_llm(", use: a, models: {a: {api_key: 'env:KEY_A'}, b: {api_key: 'env:KEY_B'}, c: {endpoint: 'x:1'}}")
+
+
+def test_check_verifies_only_the_selected_targets_key(home, tmp_path, monkeypatch):
+    monkeypatch.delenv("KEY_A", raising=False)
+    monkeypatch.delenv("KEY_B", raising=False)
+    d = make_session(tmp_path / "s", llm=TARGETS)
+    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline"])
+    assert "llm: use a (session)" in result.output and "KEY_A is not set" in result.output
+    assert "KEY_B" not in result.output
+    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline", "--use", "c"])
+    assert "llm: use c (--use)" in result.output and "KEY_A" not in result.output and "secret llm" not in result.output
+    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline", "--use", "zz"])
+    assert result.exit_code == 1 and "llm.use: 'zz' is not in models (session: ['a', 'b', 'c']" in result.output
+
+
+def test_check_refuses_a_use_no_extension_takes(home, tmp_path):
+    d = make_session(tmp_path / "s")
+    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline", "--use", "nope=a"])
+    assert result.exit_code == 1 and "--use nope=a: give EXT=NAME, EXT one of ['llm']" in result.output

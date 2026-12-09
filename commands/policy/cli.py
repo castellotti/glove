@@ -9,22 +9,26 @@ from rich.syntax import Syntax
 from glove.api import ConfigError
 from glove.api.commands import (
     DIR_ARG,
+    USE,
+    apply_use,
     build_session_plan,
     console,
     fail,
     get_enforcer,
     open_session,
     print_extensions,
+    selection_lines,
     session_bind_layer,
 )
 
 RANK = 15  # its place in `glove --help` (commands/README.md)
 
 
-def command(directory: Path | None = DIR_ARG) -> None:
+def command(directory: Path | None = DIR_ARG, use: str | None = USE) -> None:
     """Print the rendered ring-1 policies and the ring-0 hardening for review."""
     try:
         sd, _, sid, cfg = open_session(directory, register=False)
+        used = apply_use(cfg, use)
         plan = build_session_plan(cfg, home_dir=str(sd.home), cwd=str(sd.work), state_dir=str(sd.ext),
                                   session_dir=str(sd.root), bind_layer=session_bind_layer(cfg))
     except (ConfigError, ValueError) as e:
@@ -32,7 +36,10 @@ def command(directory: Path | None = DIR_ARG) -> None:
 
     h = plan.hardening
     console.print(f"[bold]{sid}[/bold]  runtime={cfg.runtime}  enforcer={cfg.enforcer}  "
-                  f"extensions={', '.join(a.name for a in plan.composition.active)}\n")
+                  f"extensions={', '.join(a.name for a in plan.composition.active)}")
+    for line in selection_lines(sd, cfg, plan, used):
+        console.print(line)
+    console.print()
     console.print("[bold]ring 0 — hardening[/bold]")
     console.print(f"  user={h.user or 'root (allow_root)'}  cap_drop={list(h.cap_drop)}  "
                   f"cap_add={list(h.cap_add) or '[]'}  no_new_privileges={h.no_new_privileges}")

@@ -6,7 +6,7 @@ from pathlib import Path
 
 CORE = Path(__file__).resolve().parent.parent / "glove"
 
-CORE_BUDGET = 9_500  # physical lines of glove/**/*.py; CLAUDE.md P2
+CORE_BUDGET = 9_620  # physical lines of glove/**/*.py; CLAUDE.md P2 (+120: llm use:/models: profiles)
 SLACK = 50  # how far core may shrink before the budget must follow it down
 # Scripts glove runs inside a container and never imports: data, not core.
 DATA = frozenset({"runtimes/landlock_probe.py"})
