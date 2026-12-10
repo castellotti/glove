@@ -19,7 +19,7 @@ from glove.api.commands import (
     fail,
     get_runtime,
     open_session,
-    placeholders_left,
+    placeholders_to_set,
     print_checks,
     probe_direct,
     run_doctor,
@@ -46,7 +46,7 @@ def command(
         raise fail(str(e)) from e
     checks: list[Check] = [Check("session file", "ok", f"{sd.file} (schema v{SCHEMA_VERSION})")]
     plan = None
-    todo = placeholders_left(raw)
+    todo = placeholders_to_set(raw)
     if todo:
         checks.append(Check("placeholders", "fail", f"still {PLACEHOLDER}: {', '.join(todo)}"))
     else:

@@ -16,6 +16,12 @@ extensions:
     model: auto                # auto → the single model the server lists, or an explicit id
     capabilities: auto         # auto (probe) | {vision: true, context_window: 32768}
     # api_key: keychain:<set-me>   # store it with `glove keychain set <service>`
+    # Several servers? Name each under `models:` (or in ~/.glove/profiles/llm.yml) and pick one with
+    # `use:`; an entry overrides the keys above (extensions/llm/README.md).
+    # use: local-llama
+    # models:
+    #   local-llama: {location: host, endpoint: "localhost:8080"}
+    #   lan-server: {location: lan, endpoint: "<host>:8080", api_key: "keychain:<service>"}
     harness:                   # this model's Pi settings (settings.json), e.g. compaction: {reserveTokens: …}
       defaultThinkingLevel: medium
   # Egress: exactly one of vpn | tor | direct. See extensions/vpn/README.md.

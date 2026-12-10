@@ -250,3 +250,22 @@ def test_files_left_in_an_old_work_subdir_are_pointed_out(home, tmp_path):
     assert "work/browser-output/ has files" in result.output and "move them there" in result.output
     (d / "work" / "browser-output" / "old.zip").unlink()
     assert "has files" not in runner.invoke(app, ["plan", str(d)]).output
+
+
+def test_the_baseline_records_the_chosen_llm_entry_itself(home, tmp_path):
+    """So `up --resume` warns when the library entry behind `use:` changed (the name alone would not)."""
+    from glove import sessiondir as sdm
+    from glove.sessions import widening_warnings
+
+    lib = home / "profiles" / "llm.yml"
+    lib.parent.mkdir(parents=True)
+    lib.write_text("models:\n  shared: {endpoint: \"one.test:8080\"}\n")
+    d = make_session(tmp_path / "s", llm=lan_llm(", use: shared"))
+    assert runner.invoke(app, ["plan", str(d)]).exit_code == 0
+    base, _ = sdm.read_effective(d / ".glove" / "baseline.yml")
+    llm = base.extensions["llm"]
+    assert llm["endpoint"] == "one.test:8080" and llm["use"] == "shared" and "models" not in llm
+    same = type(base)(**{**vars(base), "extensions": {**base.extensions, "llm": dict(llm)}})
+    assert widening_warnings(base, same) == []
+    moved = type(base)(**{**vars(base), "extensions": {**base.extensions, "llm": {**llm, "endpoint": "two.test:8080"}}})
+    assert widening_warnings(base, moved) == ["extensions: llm settings changed"]

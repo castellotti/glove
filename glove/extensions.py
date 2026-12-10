@@ -124,6 +124,12 @@ class Manifest:
         h = self.raw.get("hooks")
         return self.path / h if h else None
 
+    @functools.cached_property
+    def settings_hook(self):  # its `settings` hook, or None (`own_settings`): trusted only, as it runs this early
+        if not (self.hooks_path and self.trusted):
+            return None
+        return hooks_of(load_module(self.hooks_path, self.name), self.name).get("settings")
+
     @property
     def taint(self) -> str:
         if not self.out_of_tree:
@@ -178,7 +184,7 @@ def _private_group(gid: int) -> bool:
     return g.gr_name == me and set(g.gr_mem) <= {me}
 
 
-def _foreign(st: os.stat_result, *, ancestor: bool = False) -> str | None:
+def foreign_writer(st: os.stat_result, *, ancestor: bool = False) -> str | None:
     """Why another user could change this file or directory (None: only you or root)."""
     if st.st_uid not in (0, os.getuid()):
         return f"owned by uid {st.st_uid}"
@@ -210,8 +216,8 @@ def _safe(d: Path, what: str, *, walk: bool) -> bool:
         return True
     try:
         r = d.resolve()
-        found = ((p, _foreign(st)) for p, st in _tree(r)) if walk else (
-            (p, _foreign(p.stat(), ancestor=p != r)) for p in (r, *r.parents))
+        found = ((p, foreign_writer(st)) for p, st in _tree(r)) if walk else (
+            (p, foreign_writer(p.stat(), ancestor=p != r)) for p in (r, *r.parents))
         bad = next(((p, f"{why} (`chmod go-w` it, or own it)") for p, why in found if why), None)
     except OSError as e:
         bad = (e.filename or d, f"unreadable ({e.strerror})")
@@ -345,11 +351,25 @@ def _coerce_setting(ext: str, key: str, spec: dict, value: Any) -> Any:
     raise ExtensionError(f"{where}: unsupported type {t!r}")  # pragma: no cover
 
 
+def own_settings(m: Manifest, given: Any) -> Any:
+    """`given` as the extension's `settings` hook rewrites it, before core reads any of it (llm:
+    `use:` lays a `models:` entry over the rest); unchanged without one, or when not a mapping."""
+    if not isinstance(given, dict) or (fn := m.settings_hook) is None:
+        return given
+    try:
+        out = fn(HookContext(name=m.name, assets=m.path), copy.deepcopy(given))
+    except ExtensionError:
+        raise
+    except ValueError as e:
+        raise ExtensionError(f"extension {m.name!r}: settings: {e}") from e
+    return validate_result("settings", m.name, out)
+
+
 def validate_settings(m: Manifest, given: dict[str, Any] | None) -> dict[str, Any]:
     """The extension's settings with defaults applied; unknown keys are an error."""
     if given is not None and not isinstance(given, dict):
         raise ExtensionError(f"extension {m.name!r}: settings must be a mapping (use `{m.name}: {{}}` for none)")
-    given = dict(given or {})
+    given = dict(own_settings(m, given or {}))
     if m.free_form:  # no key checked (`_merge_native` drops a null)
         return given
     schema = m.settings_schema
@@ -1370,6 +1390,8 @@ def compose(
             require_trust(a, f"extension {a.name!r}: the forwarder slot")
         if a.manifest.hooks_path:
             a.hooks = hooks_of(load_module(a.manifest.hooks_path, a.name), a.name)
+            if "settings" in a.hooks:  # it ran before anything was checked
+                require_trust(a, f"extension {a.name!r}: a `settings` hook")
         # Slot exports are visible to later extensions (topological order).
         ctx = base_context(comp, a)
         a.contributed = contributed = call_hook(comp, a, "contribute") or {}

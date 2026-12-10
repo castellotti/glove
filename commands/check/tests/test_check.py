@@ -40,3 +40,19 @@ def test_check_asks_the_llm_server_only_from_a_container(home, tmp_path, monkeyp
         result = runner.invoke(app, ["check", str(d), flag])
         assert result.exit_code == 0 and "llm server" not in result.output, result.output
     assert len(asked) == 1
+
+
+def test_check_verifies_only_the_chosen_targets_key(home, tmp_path, monkeypatch):
+    monkeypatch.delenv("KEY_A", raising=False)
+    monkeypatch.delenv("KEY_B", raising=False)
+    llm = lan_llm(", use: a, models: {a: {api_key: 'env:KEY_A'}, b: {api_key: 'env:KEY_B'}}")
+    result = runner.invoke(app, ["check", str(make_session(tmp_path / "s", llm=llm)), "--no-container", "--offline"])
+    assert "KEY_A is not set" in result.output and "KEY_B" not in result.output, result.output
+
+
+def test_check_ignores_a_placeholder_the_chosen_target_overrides(home, tmp_path):
+    llm = lan_llm(", api_key: 'keychain:<set-me>', use: a, "
+                  "models: {a: {api_key: null}, b: {extra_models: ['<set-me>']}}")
+    result = runner.invoke(app, ["check", str(make_session(tmp_path / "s", llm=llm)), "--no-container", "--offline"])
+    assert "placeholders" not in result.output and "secret llm" not in result.output, result.output
+    assert "extensions: " in result.output  # it planned

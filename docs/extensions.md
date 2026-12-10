@@ -157,6 +157,7 @@ is optional.
 
 | hook | signature | when | may | returns |
 |---|---|---|---|---|
+| `settings` | `(ctx, given)` | before core reads the settings (every command that plans); trusted extensions only | read its own files and `glove_home()`; `ctx` has only `name` and `assets` | the settings to validate in place of `given` (llm: `use:` lays a `models:` entry over the rest) |
 | `contribute` | `(ctx)` | planning (`check`, `plan`, `up`, `doctor`), in dependency order | read host files | manifest keys (`hook` column above) |
 | `materialize` | `(ctx)` | rendering (`plan`, `up`) | write under `ctx.state_dir` (and its export dirs) | `None` |
 | `forwarder` | `(ctx, endpoint)` | the network plan; the `forwarder` slot's provider only | nothing (pure) | `{service, facts, aliases}`, or `None` for core's own forwarder |
@@ -263,7 +264,7 @@ signatures, so a change is deliberate.
 | errors | `ConfigError`, `ExtensionError` (a `ConfigError`; both print as one line) |
 | the hook protocol | `HookContext`, `VerifyTools` (a `verify` hook's), `hook` |
 | secrets (values stay in memory) | `resolve_secret`, `is_secret_ref`, `keychain_service`, `secret_exists` (an item is there; nothing read on macOS), `is_secret_env_name`; `keychain_tool()` (the host's credential store CLI: `security` or `secret-tool`, else a `ConfigError`), `secret_service_attrs(service)` (an item's `secret-tool` attributes), `KEYCHAIN_PARTS` (the head of a value stored in parts) and `NO_STORE` (the `env:` hint), for the in-tree `keychain` library, whose `store.keychain_set` writes one |
-| host paths (core's own rules) | `host_path`, `existing_host_path`, `overlaps`, `exposes_private` (a path the harness must never see, e.g. `.glove/`), `resolve_ca_file` |
+| host paths (core's own rules) | `glove_home` (`~/.glove`, or `$GLOVE_HOME`), `host_path`, `existing_host_path`, `overlaps`, `exposes_private` (a path the harness must never see, e.g. `.glove/`), `foreign_writer` (why another user could change a file: core's ownership rule for what it loads), `resolve_ca_file` |
 | naming | `scoped(session_id, name)` (`glove-<id>-<name>`, a container, network or volume of the session), `HOST_GLOB` |
 | image building | `apt_bootstrap`, `STAGE_IGNORE`, `run_body`, `fetch_steps` (a checksum-checked download), `uv_python_steps` (uv and a CPython in the shared `UV_HOME`: installed once, whichever extensions ask) |
 | the session's enforcer | `tools_run_browsers(enforcer, options)` (can Chromium start in a shell command?) |

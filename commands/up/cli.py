@@ -32,7 +32,7 @@ from glove.api.commands import (
     now,
     one_resume,
     open_session,
-    placeholders_left,
+    placeholders_to_set,
     probe_http,
     read_effective,
     render_home,
@@ -105,7 +105,7 @@ def _plan_up(directory, resume: bool, session: str | None, iknow: list[str]):
     prepare_harness (it needs the resolved model)."""
     try:
         sd, raw, sid, cfg = open_session(directory, check_runtime=True)
-        todo = placeholders_left(raw)
+        todo = placeholders_to_set(raw)
         if todo:
             raise SessionError(f"{sd.file}: set {', '.join(todo)} first (they still say {PLACEHOLDER})")
         plan, _, _ = materialize_plan(sd, sid, cfg, resume=resume, session=session, home=False,

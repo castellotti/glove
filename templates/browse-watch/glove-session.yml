@@ -16,6 +16,12 @@ extensions:
     model: auto
     capabilities: auto         # a vision-capable model reads screenshots
     # api_key: keychain:<set-me>
+    # Several servers? Name each under `models:` (or in ~/.glove/profiles/llm.yml) and pick one with
+    # `use:`; an entry overrides the keys above (extensions/llm/README.md).
+    # use: local-llama
+    # models:
+    #   local-llama: {location: host, endpoint: "localhost:8080"}
+    #   lan-server: {location: lan, endpoint: "<host>:8080", api_key: "keychain:<service>"}
   # Egress: exactly one of vpn | tor | direct — the browser's only way out.
   direct: {}                   # no tunnel, no anonymity
   # vpn: {provider: <set-me>, wireguard_key: keychain:<set-me>}

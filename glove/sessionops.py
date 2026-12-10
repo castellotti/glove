@@ -3,7 +3,9 @@ errors, and the session machinery. Re-exported from `glove.api.commands`."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -19,7 +21,7 @@ from . import sessiondir as sdm
 from .cafile import read_ca
 from .config import ConfigError, load_yaml
 from .doctor import worst_status
-from .extensions import materialize
+from .extensions import discover, materialize, own_settings
 from .extsession import run_teardown
 from .harness import adapter_call, get_profile
 from .harnessconfig import render_home
@@ -247,7 +249,7 @@ def materialize_plan(sd: SessionDir, sid: str, cfg, *, resume: bool = False, ses
             err.print(f"[yellow]⚠ work/{o.name}/ has files that /work/{o.name} no longer shows: it is now "
                       f"{o.host}; move them there[/yellow]")
     if prev_cfg is not None:
-        widened = widening_warnings(prev_cfg, cfg)
+        widened = widening_warnings(prev_cfg, replace(cfg, extensions=own_extensions(cfg.extensions)))
         if widened:
             err.print("[yellow]⚠ resuming with broader access than the original session; prior "
                       "conversation context will run with the new grants:[/yellow]")
@@ -316,9 +318,25 @@ def materialize_plan(sd: SessionDir, sid: str, cfg, *, resume: bool = False, ses
         resolved["bind_layer"] = plan.bind_layer
     sdm.write_effective(sd.effective, cfg, resolved)
     if not sd.baseline.exists():
-        sdm.write_effective(sd.baseline, cfg)
+        sdm.write_effective(sd.baseline, replace(cfg, extensions=own_extensions(cfg.extensions)))
     home_files = render_home(cfg, plan, sd.home) if home else []
     return plan, rendered.compose_yaml, home_files
+
+
+def own_extensions(exts: dict) -> dict:
+    """The `extensions:` map with each extension's `settings` hook applied (`own_settings`): what the
+    baseline, the widening check and the `<set-me>` scan see (llm: the chosen target, not every one)."""
+    found = discover()
+    return {n: own_settings(found[n], g) if n in found else g for n, g in exts.items()}
+
+
+def placeholders_to_set(raw) -> list[str]:
+    """The `<set-me>`s left in what the session uses (`own_extensions`: not in an llm entry it
+    does not choose; in the library entry it does)."""
+    if isinstance(raw, dict) and isinstance(exts := raw.get("extensions"), dict):
+        with contextlib.suppress(ConfigError):  # planning says what is wrong
+            raw = {**raw, "extensions": own_extensions(exts)}
+    return sdm.placeholders_left(raw)
 
 
 def one_resume(resume: bool, session: str | None) -> None:

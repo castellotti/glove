@@ -29,7 +29,9 @@ API = {
     "resolve_secret": "(value: 'str') -> 'str'",
     "secret_exists": "(value: 'str') -> 'tuple[bool, str]'",
     "existing_host_path": "(root: 'Path | None', value: 'str', kind: 'str') -> 'Path'",
+    "glove_home": "() -> 'Path'",
     "exposes_private": "(root: 'Path | None', host: 'Path') -> 'tuple[Path, str] | None'",
+    "foreign_writer": "(st: 'os.stat_result', *, ancestor: 'bool' = False) -> 'str | None'",
     "host_path": "(root: 'Path | None', value: 'str') -> 'Path'",
     "overlaps": "(a: 'Path', b: 'Path') -> 'bool'",
     "resolve_ca_file": "(label: 'str', value: 'object', session_dir: 'Path | None') -> 'Path'",
@@ -105,7 +107,7 @@ COMMANDS = {
     "now": "() -> 'str'",
     "one_resume": "(resume: 'bool', session: 'str | None') -> 'None'",
     "open_session": "(dir_arg: 'Path | None', *, register: 'bool' = True, check_runtime: 'bool' = False)",
-    "placeholders_left": "(raw: 'Any', path: 'str' = '') -> 'list[str]'",
+    "placeholders_to_set": "(raw) -> 'list[str]'",
     "print_checks": "(title: 'str', checks: 'list') -> 'None'",
     "print_extensions": "(plan) -> 'None'",
     "probe_direct": "(provider: 'str', url: 'str', *, method: 'str' = 'GET', body: 'dict | None' = None, "

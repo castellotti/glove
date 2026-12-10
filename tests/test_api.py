@@ -238,6 +238,30 @@ def test_an_untrusted_extension_cannot_provide_the_forwarder_slot(tree):
                 manifests=manifests)
 
 
+SETTINGS_HOOK = ("from glove.api import hook\n\n\n@hook\ndef settings(ctx, given):\n"
+                 "    return {k: v for k, v in given.items() if k != 'alias'} | {'n': given.get('alias', 0)}\n")
+
+
+def test_a_settings_hook_rewrites_what_core_validates(tree):
+    _ext(tree, "sh", "settings:\n  n: {type: int, default: 0}\n", hooks=SETTINGS_HOOK)
+    comp = compose({"llm": STUB_LLM, "sh": {"alias": 7}}, harness="pi", session="s", state_root=Path("/x"),
+                   manifests=discover(tree))
+    assert next(a for a in comp.active if a.name == "sh").settings == {"n": 7}
+
+
+def test_an_untrusted_extension_s_settings_hook_never_runs(tree):
+    # it would run before anything is checked: not imported for it, and refused once its hooks load
+    _ext(tree, "sh", "settings:\n  n: {type: int, default: 0}\n", hooks=SETTINGS_HOOK)
+    manifests = {n: dataclasses.replace(m, out_of_tree=True, trusted=False) if n == "sh" else m
+                 for n, m in discover(tree).items()}
+    with pytest.raises(ExtensionError, match=r"unknown setting\(s\) \['alias'\]"):
+        compose({"llm": STUB_LLM, "sh": {"alias": 7}}, harness="pi", session="s", state_root=Path("/x"),
+                manifests=manifests)
+    with pytest.raises(ExtensionError, match="a `settings` hook is a privilege"):
+        compose({"llm": STUB_LLM, "sh": {"n": 1}}, harness="pi", session="s", state_root=Path("/x"),
+                manifests=manifests)
+
+
 # --- slot exports -------------------------------------------------------------------
 
 EGRESS = {"proxy_host": "p", "proxy_port": 8888, "proxy_url": "http://p:8888"}

@@ -29,6 +29,10 @@ catalog's `oauth.paths` (the account calls) join the allowlist.
 catalog's probes) through a throwaway container on the harness network — the
 host never resolves or contacts the endpoint itself.
 
+`settings()` runs before core reads any setting: `use:` picks a named target
+from `models:` (else from `~/.glove/profiles/llm.yml`) and lays it over the
+rest, so every other hook, and core, sees one flat `llm:` block.
+
 `doctor()` (`glove check`, given core's `probe`) asks the server for its model
 list, with no key, from a throwaway container dialling it as `llm-upstream`
 would: it answers, and lists the model as `resolve()` needs it. The host does
@@ -37,6 +41,7 @@ not contact it either.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -45,7 +50,7 @@ from urllib.parse import quote, urlsplit
 
 import yaml
 
-from glove.api import HookContext, hook, scoped
+from glove.api import HookContext, foreign_writer, glove_home, hook, is_secret_ref, scoped
 
 PROVIDERS = Path(__file__).parent / "providers"
 CATALOG_KEYS = frozenset({
@@ -66,6 +71,9 @@ API_PATHS = {
     "mistral-conversations": [("POST", "/chat/completions"), ("POST", "/conversations")],
 }
 AUTH_PORT = 8080  # llm-auth's listener, and the harness's `llm` port for a cloud provider
+# What a `models:` entry may set: any setting but the choice itself
+ENTRY_KEYS = frozenset(yaml.safe_load((Path(__file__).parent / "extension.yml").read_text())["settings"]) - {
+    "use", "models"}
 
 
 class LlmError(ValueError):
@@ -227,6 +235,73 @@ def _capabilities(settings: dict[str, Any], cat: dict[str, Any]) -> dict[str, An
             raise LlmError(f"llm.capabilities: unknown keys {sorted(unknown)} (known: {list(CAPABILITY_KEYS)})")
         caps.update(explicit)
     return {k: caps.get(k) for k in CAPABILITY_KEYS}
+
+
+# --- several targets: `use:` / `models:` -----------------------------------------
+
+
+def _overlay(base: dict[str, Any], top: dict[str, Any]) -> dict[str, Any]:
+    """`top` over `base`: mappings merge, a null removes the key, anything else replaces."""
+    out = dict(base)
+    for k, v in top.items():
+        if v is None:
+            out.pop(k, None)
+        elif isinstance(v, dict):  # a null inside removes, even with nothing to merge with
+            out[k] = _overlay(out[k] if isinstance(out.get(k), dict) else {}, v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def _library() -> tuple[Path, dict[str, Any]]:
+    """`~/.glove/profiles/llm.yml`'s `models:`. It decides where a key goes: only you may change it."""
+    path = glove_home() / "profiles" / "llm.yml"
+    try:
+        for p in (path.parent, path):
+            if p.exists() and (why := foreign_writer(p.stat())):
+                raise LlmError(f"{p}: {why}; refusing to read it")
+        doc = (yaml.safe_load(path.read_text()) if path.is_file() else None) or {}
+    except (OSError, yaml.YAMLError) as e:
+        raise LlmError(f"{path}: {e}") from e
+    if not isinstance(doc, dict) or set(doc) - {"models"} or not isinstance(lib := doc.get("models") or {}, dict):
+        raise LlmError(f"{path}: must be a mapping with one key, `models:` (name → settings)")
+    return path, {str(n): e for n, e in lib.items()}  # a YAML name like `2024` reads as a number
+
+
+def _check_entries(where: str, entries: dict[str, Any]) -> None:
+    """Every entry, chosen or not: a mapping of known settings, a key only by reference (core
+    checks the chosen one's values as a flat `llm:` block)."""
+    for n, entry in entries.items():
+        if not isinstance(entry, dict):
+            raise LlmError(f"{where}.{n} must be a mapping of settings")
+        if bad := sorted(set(entry) - ENTRY_KEYS):
+            raise LlmError(f"{where}.{n}: unknown setting(s) {bad} (known: {sorted(ENTRY_KEYS)})")
+        if isinstance(key := entry.get("api_key"), str) and not is_secret_ref(key):
+            raise LlmError(f"{where}.{n}.api_key is a secret: use a reference (keychain:<service> | env:<VAR>)")
+
+
+@hook
+def settings(ctx: HookContext, given: dict[str, Any]) -> dict[str, Any]:
+    """`use:` names a target in `models:`, else in the library (`_library`); it is laid over the
+    other settings (`_overlay`). `models` goes, `use` stays (doctor names it). Without `use:` the
+    settings pass as given and the library is not read (a typo there breaks only its users)."""
+    mine = {} if given.get("models") is None else given["models"]
+    if not isinstance(mine, dict):
+        raise LlmError("llm.models must be a mapping (name → settings)")
+    mine = {str(n): e for n, e in mine.items()}
+    rest, use = {k: v for k, v in given.items() if k != "models"}, given.get("use")
+    if use is None:
+        if mine:
+            raise LlmError(f"llm.models is set but llm.use is not: pick one of {sorted(mine)}")
+        return rest
+    if isinstance(use, bool) or not isinstance(use, str | int):
+        raise LlmError(f"llm.use must be a name from llm.models, got {use!r}")
+    path, lib = _library()
+    _check_entries("llm.models", mine)
+    _check_entries(f"{path}: models", lib)
+    if (entry := {**lib, **mine}.get(name := str(use))) is None:  # a session entry replaces the library's whole
+        raise LlmError(f"llm.use: {name!r} is not in models (session: {sorted(mine)}; {path}: {sorted(lib)})")
+    return _overlay({**rest, "use": name}, entry)
 
 
 @hook
@@ -455,7 +530,8 @@ def doctor(ctx: HookContext, probe) -> list[tuple[str, str, str]]:
         r = route(s, cat)
     except LlmError as e:
         return [("llm", "fail", str(e))]
-    checks = [("llm", "ok", f"{s['provider']} at {r['location']} {r['host']}:{r['port']}")]
+    checks = [("llm", "ok", f"{s['provider']} at {r['location']} {r['host']}:{r['port']}"
+                         + (f" (use {s['use']})" if s.get("use") else ""))]
     if probe:
         checks.append(server_check(s, cat, r, probe))
     return checks

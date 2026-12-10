@@ -118,6 +118,7 @@ def _doctor(out: Any) -> str | None:
 
 
 RESULTS: dict[str, Callable[[Any], str | None]] = {
+    "settings": lambda out: None if isinstance(out, dict) else "want the settings (a mapping)",
     "contribute": lambda out: None,  # check_contribution: the manifest's table
     "materialize": lambda out: None,
     "forwarder": _forwarder,
