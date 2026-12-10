@@ -110,7 +110,6 @@ class Manifest:
         return bool(self.raw.get("selectable", True))
 
     free_form = property(lambda self: self.raw.get("settings") == "*")  # `settings: "*"`: any key, none checked
-    profiles = property(lambda self: self.raw.get("profiles"))  # {select, from}: named settings, one chosen
     @property
     def settings_schema(self) -> dict[str, dict]:  # none when free-form
         return dict(s) if isinstance(s := self.raw.get("settings"), dict) else {}
@@ -124,6 +123,12 @@ class Manifest:
     def hooks_path(self) -> Path | None:
         h = self.raw.get("hooks")
         return self.path / h if h else None
+
+    @functools.cached_property
+    def settings_hook(self):  # its `settings` hook, or None (`own_settings`): trusted only, as it runs this early
+        if not (self.hooks_path and self.trusted):
+            return None
+        return hooks_of(load_module(self.hooks_path, self.name), self.name).get("settings")
 
     @property
     def taint(self) -> str:
@@ -179,7 +184,7 @@ def _private_group(gid: int) -> bool:
     return g.gr_name == me and set(g.gr_mem) <= {me}
 
 
-def _foreign(st: os.stat_result, *, ancestor: bool = False) -> str | None:
+def foreign_writer(st: os.stat_result, *, ancestor: bool = False) -> str | None:
     """Why another user could change this file or directory (None: only you or root)."""
     if st.st_uid not in (0, os.getuid()):
         return f"owned by uid {st.st_uid}"
@@ -211,8 +216,8 @@ def _safe(d: Path, what: str, *, walk: bool) -> bool:
         return True
     try:
         r = d.resolve()
-        found = ((p, _foreign(st)) for p, st in _tree(r)) if walk else (
-            (p, _foreign(p.stat(), ancestor=p != r)) for p in (r, *r.parents))
+        found = ((p, foreign_writer(st)) for p, st in _tree(r)) if walk else (
+            (p, foreign_writer(p.stat(), ancestor=p != r)) for p in (r, *r.parents))
         bad = next(((p, f"{why} (`chmod go-w` it, or own it)") for p, why in found if why), None)
     except OSError as e:
         bad = (e.filename or d, f"unreadable ({e.strerror})")
@@ -346,73 +351,31 @@ def _coerce_setting(ext: str, key: str, spec: dict, value: Any) -> Any:
     raise ExtensionError(f"{where}: unsupported type {t!r}")  # pragma: no cover
 
 
-def _no_unknown(where: str, given: dict, known) -> None:
-    if bad := sorted(set(given) - set(known)):
-        raise ExtensionError(f"{where}: unknown setting(s) {bad} (known: {sorted(known)})")
-
-
-def _overlay(base: dict, top: dict) -> dict:
-    """`top` over `base`: mappings merge, a null removes the key, anything else replaces."""
-    out = dict(base)
-    for k, v in top.items():
-        if v is None:
-            out.pop(k, None)
-        elif isinstance(v, dict):  # a null inside removes, even with nothing to merge with
-            out[k] = _overlay(out[k] if isinstance(out.get(k), dict) else {}, v)
-        else:
-            out[k] = copy.deepcopy(v)
-    return out
-
-
-def apply_profile(m: Manifest, given: dict[str, Any]) -> dict[str, Any]:
-    """The settings with the entry `select` names overlaid on the rest (`_overlay`): the session's
-    entry, else the library's, `$GLOVE_HOME/profiles/<ext>.yml` (`from: {name: entry}`). Every
-    entry is checked, chosen or not; none is required whole. With nothing chosen, the settings
-    pass unchanged and the library is not read (a typo there breaks only sessions that use it)."""
-    sel, frm = m.profiles["select"], m.profiles["from"]
-    mine = _coerce_setting(m.name, frm, m.settings_schema[frm], {} if given.get(frm) is None else given[frm])
-    mine = {str(n): e for n, e in mine.items()}  # a YAML name like `2024` reads as a number
-    if given.get(sel) is None:
-        if mine:
-            raise ExtensionError(f"{m.name}.{frm} is set but {m.name}.{sel} is not: pick one of {sorted(mine)}")
+def own_settings(m: Manifest, given: Any) -> Any:
+    """`given` as the extension's `settings` hook rewrites it, before core reads any of it (llm:
+    `use:` lays a `models:` entry over the rest); unchanged without one, or when not a mapping."""
+    if not isinstance(given, dict) or (fn := m.settings_hook) is None:
         return given
-    path = glove_home() / "profiles" / f"{m.name}.yml"
-    try:  # it decides where the settings (e.g. a key) go: only you may change it
-        if why := next((f"{p}: {w}" for p in (path.parent, path) if p.exists() and (w := _foreign(p.stat()))), None):
-            raise ExtensionError(f"{why}; refusing to read it")
-        doc = (load_yaml(path.read_text()) if path.is_file() else None) or {}
-    except (OSError, yaml.YAMLError) as e:
-        raise ExtensionError(f"{path}: {e}") from e
-    if not isinstance(doc, dict) or set(doc) - {frm} or not isinstance(lib := doc.get(frm) or {}, dict):
-        raise ExtensionError(f"{path}: must be a mapping with one key, `{frm}:` (name → settings)")
-    lib = {str(n): e for n, e in lib.items()}
-    allowed = set(m.settings_schema) - {sel, frm}
-    for where, entries in ((f"{m.name}.{frm}", mine), (f"{path}: {frm}", lib)):
-        for n, entry in entries.items():
-            if not isinstance(entry, dict):
-                raise ExtensionError(f"{where}.{n} must be a mapping of settings")
-            _no_unknown(f"{where}.{n}", entry, allowed)
-            for k, v in entry.items():
-                if v is not None:
-                    _coerce_setting(f"{where}.{n}", k, m.settings_schema[k], v)
-    name = _coerce_setting(m.name, sel, m.settings_schema[sel], given[sel])
-    if (entry := {**lib, **mine}.get(name)) is None:
-        raise ExtensionError(f"{m.name}.{sel}: {name!r} is not in {frm} "
-                             f"(session: {sorted(mine)}; {path}: {sorted(lib)})")
-    return _overlay({k: v for k, v in given.items() if k not in (sel, frm)}, entry)
+    try:
+        out = fn(HookContext(name=m.name, assets=m.path), copy.deepcopy(given))
+    except ExtensionError:
+        raise
+    except ValueError as e:
+        raise ExtensionError(f"extension {m.name!r}: settings: {e}") from e
+    return validate_result("settings", m.name, out)
 
 
 def validate_settings(m: Manifest, given: dict[str, Any] | None) -> dict[str, Any]:
     """The extension's settings with defaults applied; unknown keys are an error."""
     if given is not None and not isinstance(given, dict):
         raise ExtensionError(f"extension {m.name!r}: settings must be a mapping (use `{m.name}: {{}}` for none)")
-    given = dict(given or {})
+    given = dict(own_settings(m, given or {}))
     if m.free_form:  # no key checked (`_merge_native` drops a null)
         return given
-    if m.profiles:
-        given = apply_profile(m, given)
     schema = m.settings_schema
-    _no_unknown(f"extension {m.name!r}", given, schema)
+    unknown = set(given) - set(schema)
+    if unknown:
+        raise ExtensionError(f"extension {m.name!r}: unknown setting(s) {sorted(unknown)} (known: {sorted(schema)})")
     out: dict[str, Any] = {}
     for key, spec in schema.items():
         if key in given and given[key] is not None:
@@ -1427,6 +1390,8 @@ def compose(
             require_trust(a, f"extension {a.name!r}: the forwarder slot")
         if a.manifest.hooks_path:
             a.hooks = hooks_of(load_module(a.manifest.hooks_path, a.name), a.name)
+            if "settings" in a.hooks:  # it ran before anything was checked
+                require_trust(a, f"extension {a.name!r}: a `settings` hook")
         # Slot exports are visible to later extensions (topological order).
         ctx = base_context(comp, a)
         a.contributed = contributed = call_hook(comp, a, "contribute") or {}

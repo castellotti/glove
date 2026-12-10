@@ -16,11 +16,9 @@ from glove.api.commands import (
     DIR_ARG,
     IKNOW,
     PLACEHOLDER,
-    USE,
     HardeningError,
     SessionError,
     SubnetTaken,
-    apply_use,
     call_hook,
     clear_stale_harness,
     console,
@@ -34,14 +32,12 @@ from glove.api.commands import (
     now,
     one_resume,
     open_session,
-    placeholders_left,
+    placeholders_to_set,
     probe_http,
-    project_name,
     read_effective,
     render_home,
     run_teardown,
     secret_env,
-    selections,
     with_headers,
     write_effective,
 )
@@ -60,7 +56,6 @@ def command(
     session: str | None = typer.Option(None, "--session",
                                        help="reopen a conversation by id (full/partial UUID or path)"),
     iknow: list[str] = IKNOW,
-    use: str | None = USE,
 ) -> None:
     """Build, start the sidecars, resolve launch-time settings, attach the harness."""
     one_resume(resume, session)
@@ -68,7 +63,7 @@ def command(
     source = _source_stamp()
     for attempt in range(1, SUBNET_ATTEMPTS + 1):
         # (again after SubnetTaken: sync_registry re-allocates a subnet a foreign network took)
-        sd, sid, cfg, plan, used = _plan_up(directory, resume, session, iknow, use)
+        sd, sid, cfg, plan = _plan_up(directory, resume, session, iknow)
         if secrets is None:  # the checks and the secrets don't depend on the subnet: once
             try:
                 preflight(sd, cfg, plan)
@@ -89,7 +84,7 @@ def command(
         sidecars: dict[str, str] = {}  # id → StartedAt as the harness starts (after the sidecars and prepare)
         try:
             launch(cfg, plan, sd.compose, provider=cfg.provider, rebuild=rebuild and attempt == 1, secrets=secrets,
-                   prepare=partial(_prepare_then_snapshot, sd, cfg, plan, sidecars, used))
+                   prepare=partial(_prepare_then_snapshot, sd, cfg, plan, sidecars))
         except SubnetTaken as e:
             if attempt == SUBNET_ATTEMPTS:
                 raise fail(f"{e} — gave up after {attempt} attempts") from e
@@ -105,28 +100,25 @@ def command(
         return
 
 
-def _plan_up(directory, resume: bool, session: str | None, iknow: list[str], use: str | None):
-    """(session dir, id, Config, plan, the `--use` extension) for `glove up`, the
-    harness home left for prepare_harness (it needs the resolved model)."""
+def _plan_up(directory, resume: bool, session: str | None, iknow: list[str]):
+    """(session dir, id, Config, plan) for `glove up`, the harness home left for
+    prepare_harness (it needs the resolved model)."""
     try:
         sd, raw, sid, cfg = open_session(directory, check_runtime=True)
-        # a running harness is refused before .glove/ is rewritten (e.g. effective.yml for another `--use`)
-        clear_stale_harness(cfg.provider, f"{project_name(sid)}-harness")
-        used = apply_use(cfg, use)
-        todo = placeholders_left(raw)
+        todo = placeholders_to_set(raw)
         if todo:
             raise SessionError(f"{sd.file}: set {', '.join(todo)} first (they still say {PLACEHOLDER})")
         plan, _, _ = materialize_plan(sd, sid, cfg, resume=resume, session=session, home=False,
                                       overrides=frozenset(iknow), launch=True)
     except (ConfigError, ValueError, HardeningError, OSError, NotImplementedError) as e:
         raise fail(str(e)) from e
-    return sd, sid, cfg, plan, used
+    return sd, sid, cfg, plan
 
 
 def preflight(sd, cfg, plan) -> None:
     """Before `glove up` starts anything: the extensions' own checks (e.g. a
-    host Chrome for playwright's host mode) refuse the launch when one fails.
-    (`_plan_up` refused this session's harness still running; the plan, the render
+    host Chrome for playwright's host mode) refuse the launch when one fails,
+    and so does this session's harness still running. (The plan, the render
     and the secrets were checked on the way here; `glove check` adds the
     runtime and enforcer probes.)"""
     failed = [c for c in extension_checks(cfg.extensions, harness=cfg.harness, comp=plan.composition,
@@ -134,23 +126,22 @@ def preflight(sd, cfg, plan) -> None:
     if failed:
         raise ConfigError("an extension check fails, so nothing was started:\n" +
                           "\n".join(f"  {c.name}: {c.detail}" for c in failed))
+    clear_stale_harness(cfg.provider, plan.harness_service)
 
 
-def prepare_harness(sd, cfg, plan, used: str | None = None) -> None:
+def prepare_harness(sd, cfg, plan) -> None:
     """`glove up` once the sidecars are up: launch-time resolution (e.g. llm
     `model: auto`) through a throwaway container on the harness network,
-    recorded in effective.yml with the profiles chosen (`glove plan` keeps
-    both), then the final harness home."""
+    recorded in effective.yml, then the final harness home."""
     _resolve_extensions(plan, cfg.provider)
     # keeps what plan time recorded (the extensions' resolutions)
     _, resolved = read_effective(sd.effective)
-    write_effective(sd.effective, cfg, {**resolved, "at": now(), "model": asdict(plan.model),
-                                        "use": selections(cfg, plan, used)})
+    write_effective(sd.effective, cfg, {**resolved, "at": now(), "model": asdict(plan.model)})
     render_home(cfg, plan, sd.home)
 
 
-def _prepare_then_snapshot(sd, cfg, plan, sidecars: dict[str, str], used: str | None) -> None:
-    prepare_harness(sd, cfg, plan, used)
+def _prepare_then_snapshot(sd, cfg, plan, sidecars: dict[str, str]) -> None:
+    prepare_harness(sd, cfg, plan)
     sidecars.update(_started(cfg.provider, plan.project) or {})
 
 

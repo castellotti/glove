@@ -29,7 +29,7 @@ and glove's own `apply-seccomp` re-denies namespaces/mounts below srt.
 ## Where things render
 
 - A session is a directory: `glove-session.yml`, `work/` (→ `/work`) and
-  `.glove/` (0700). Global state: `~/.glove/` (or `$GLOVE_HOME`): `config.yml`, `profiles/<ext>.yml`,
+  `.glove/` (0700). Global state: `~/.glove/` (or `$GLOVE_HOME`): `config.yml`, `profiles/llm.yml`,
   `registry.json`, `observe/<id>/`, `control/<id>/`.
 - Ring-1 policies render to `<session-dir>/.glove/enforcer/` and mount
   **read-only** at `/etc/glove/enforcer/` — never inside `/work`, never writable

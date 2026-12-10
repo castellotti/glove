@@ -3,6 +3,7 @@ errors, and the session machinery. Re-exported from `glove.api.commands`."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from . import sessiondir as sdm
 from .cafile import read_ca
 from .config import ConfigError, load_yaml
 from .doctor import worst_status
-from .extensions import apply_profile, discover, materialize
+from .extensions import discover, materialize, own_settings
 from .extsession import run_teardown
 from .harness import adapter_call, get_profile
 from .harnessconfig import render_home
@@ -248,7 +249,7 @@ def materialize_plan(sd: SessionDir, sid: str, cfg, *, resume: bool = False, ses
             err.print(f"[yellow]⚠ work/{o.name}/ has files that /work/{o.name} no longer shows: it is now "
                       f"{o.host}; move them there[/yellow]")
     if prev_cfg is not None:
-        widened = widening_warnings(prev_cfg, _with_profiles(cfg, plan))
+        widened = widening_warnings(prev_cfg, replace(cfg, extensions=own_extensions(cfg.extensions)))
         if widened:
             err.print("[yellow]⚠ resuming with broader access than the original session; prior "
                       "conversation context will run with the new grants:[/yellow]")
@@ -317,17 +318,25 @@ def materialize_plan(sd: SessionDir, sid: str, cfg, *, resume: bool = False, ses
         resolved["bind_layer"] = plan.bind_layer
     sdm.write_effective(sd.effective, cfg, resolved)
     if not sd.baseline.exists():
-        sdm.write_effective(sd.baseline, _with_profiles(cfg, plan))
+        sdm.write_effective(sd.baseline, replace(cfg, extensions=own_extensions(cfg.extensions)))
     home_files = render_home(cfg, plan, sd.home) if home else []
     return plan, rendered.compose_yaml, home_files
 
 
-def _with_profiles(cfg, plan):
-    """`cfg` with each chosen profile overlaid (llm: the `use:` entry, no `use`/`models`): the
-    baseline and the widening check see the target itself, so an edited library entry counts."""
-    exts = {a.name: apply_profile(a.manifest, given) for a in plan.composition.active
-            if a.manifest.profiles and isinstance(given := cfg.extensions.get(a.name), dict)}
-    return replace(cfg, extensions={**cfg.extensions, **exts}) if exts else cfg
+def own_extensions(exts: dict) -> dict:
+    """The `extensions:` map with each extension's `settings` hook applied (`own_settings`): what the
+    baseline, the widening check and the `<set-me>` scan see (llm: the chosen target, not every one)."""
+    found = discover()
+    return {n: own_settings(found[n], g) if n in found else g for n, g in exts.items()}
+
+
+def placeholders_to_set(raw) -> list[str]:
+    """The `<set-me>`s left in what the session uses (`own_extensions`: not in an llm entry it
+    does not choose; in the library entry it does)."""
+    if isinstance(raw, dict) and isinstance(exts := raw.get("extensions"), dict):
+        with contextlib.suppress(ConfigError):  # planning says what is wrong
+            raw = {**raw, "extensions": own_extensions(exts)}
+    return sdm.placeholders_left(raw)
 
 
 def one_resume(resume: bool, session: str | None) -> None:
@@ -336,47 +345,6 @@ def one_resume(resume: bool, session: str | None) -> None:
 
 
 IKNOW = typer.Option([], "--i-know-what-i-am-doing", help="waive a hardening row by key (repeatable)")
-USE = typer.Option(None, "--use", help="this run's profile: NAME, or EXT=NAME (llm: a name from `models`)")
-
-
-def apply_use(cfg, use: str | None) -> str | None:
-    """`--use`: set the profile choice (`profiles.select`, llm's `use:`) of the session's one extension
-    with profiles, or EXT's for EXT=NAME, before planning. Returns that extension."""
-    if use is None:
-        return None
-    found = discover()
-    able = [n for n in cfg.extensions if n in found and found[n].profiles]
-    if not able:
-        raise ConfigError(f"--use {use}: no extension of this session has profiles")
-    ext, _, name = use.rpartition("=")
-    ext = ext or (able[0] if len(able) == 1 else "")
-    if ext not in able or not name:
-        raise ConfigError(f"--use {use}: give EXT=NAME, EXT one of {able}")
-    if isinstance(given := cfg.extensions[ext] or {}, dict):  # else validate_settings says what is wrong
-        cfg.extensions[ext] = {**given, found[ext].profiles["select"]: name}
-    return ext
-
-
-def selections(cfg, plan, used: str | None = None) -> dict[str, dict[str, str]]:
-    """{extension: {name, source: session | library | --use}} for each profile the plan chose."""
-    out = {}
-    for a in plan.composition.active:
-        p, given = a.manifest.profiles, cfg.extensions.get(a.name) or {}
-        if p and (name := given.get(p["select"])):
-            out[a.name] = {"name": name, "source": "--use" if a.name == used else
-                           "session" if name in (given.get(p["from"]) or {}) else "library"}
-    return out
-
-
-def selection_lines(sd: SessionDir, cfg, plan, used: str | None) -> list[str]:
-    """`llm: use NAME (source)`, and a note when the last launch (effective.yml) chose another."""
-    chosen, launched = selections(cfg, plan, used), sdm.read_effective(sd.effective)[1].get("use")
-    lines = [f"{e}: use {s['name']} ({s['source']})" for e, s in chosen.items()]
-    for e, s in (launched if isinstance(launched, dict) else {}).items():
-        if isinstance(s, dict) and s.get("name") != chosen.get(e, {}).get("name"):
-            lines.append(f"the last launch used {e}: {s['name']} ({s.get('source')}); "
-                         f"pass --use {e}={s['name']} for that one")
-    return lines
 
 
 def _validate_resume(profile, home_dir: Path, session_id: str | None, sid: str):

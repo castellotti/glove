@@ -252,28 +252,7 @@ def test_files_left_in_an_old_work_subdir_are_pointed_out(home, tmp_path):
     assert "has files" not in runner.invoke(app, ["plan", str(d)]).output
 
 
-def test_plan_shows_the_selected_target_and_a_different_last_launch(home, tmp_path):
-    lib = home / "profiles" / "llm.yml"
-    lib.parent.mkdir(parents=True)
-    lib.write_text("models:\n  shared: {model: from-lib}\n")
-    d = make_session(tmp_path / "s", llm=lan_llm(", use: shared, models: {mine: {model: own}}"))
-    result = runner.invoke(app, ["plan", str(d)])
-    assert result.exit_code == 0, result.output
-    assert "llm: use shared (library)" in result.output and "last launch" not in result.output
-    effective = d / ".glove" / "effective.yml"
-    doc = yaml.safe_load(effective.read_text())
-    assert doc["config"]["extensions"]["llm"]["use"] == "shared"  # the file's choice, as planned
-    doc["resolved"]["use"] = {"llm": {"name": "mine", "source": "--use"}}  # what `glove up --use mine` records
-    effective.write_text(yaml.safe_dump(doc))
-    result = runner.invoke(app, ["plan", str(d)])
-    assert "the last launch used llm: mine (--use); pass --use llm=mine for that one" in result.output
-    assert yaml.safe_load(effective.read_text())["resolved"]["use"]["llm"]["name"] == "mine"  # kept
-    result = runner.invoke(app, ["plan", str(d), "--use", "mine"])
-    assert "llm: use mine (--use)" in result.output and "last launch" not in result.output
-    assert yaml.safe_load(effective.read_text())["config"]["extensions"]["llm"]["use"] == "mine"
-
-
-def test_the_baseline_records_the_chosen_entry_itself(home, tmp_path):
+def test_the_baseline_records_the_chosen_llm_entry_itself(home, tmp_path):
     """So `up --resume` warns when the library entry behind `use:` changed (the name alone would not)."""
     from glove import sessiondir as sdm
     from glove.sessions import widening_warnings
@@ -285,7 +264,7 @@ def test_the_baseline_records_the_chosen_entry_itself(home, tmp_path):
     assert runner.invoke(app, ["plan", str(d)]).exit_code == 0
     base, _ = sdm.read_effective(d / ".glove" / "baseline.yml")
     llm = base.extensions["llm"]
-    assert llm["endpoint"] == "one.test:8080" and "use" not in llm and "models" not in llm
+    assert llm["endpoint"] == "one.test:8080" and llm["use"] == "shared" and "models" not in llm
     same = type(base)(**{**vars(base), "extensions": {**base.extensions, "llm": dict(llm)}})
     assert widening_warnings(base, same) == []
     moved = type(base)(**{**vars(base), "extensions": {**base.extensions, "llm": {**llm, "endpoint": "two.test:8080"}}})

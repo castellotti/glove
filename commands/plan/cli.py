@@ -13,9 +13,7 @@ from glove.api.commands import (
     DIR_ARG,
     IKNOW,
     OPTION_SECTIONS,
-    USE,
     HardeningError,
-    apply_use,
     console,
     fail,
     materialize_plan,
@@ -23,7 +21,6 @@ from glove.api.commands import (
     open_session,
     print_extensions,
     read_effective,
-    selection_lines,
 )
 
 RANK = 2  # its place in `glove --help` (commands/README.md)
@@ -35,13 +32,11 @@ def command(
     resume: bool = typer.Option(False, "--resume", "-r", help="render as `glove up --resume` would"),
     session: str | None = typer.Option(None, "--session", help="render as `glove up --session <id>` would"),
     iknow: list[str] = IKNOW,
-    use: str | None = USE,
 ) -> None:
     """Render the session (writes .glove/, launches nothing) and show what it grants."""
     one_resume(resume, session)
     try:
         sd, _, sid, cfg = open_session(directory)
-        used = apply_use(cfg, use)
         plan, compose_yaml, home_files = materialize_plan(sd, sid, cfg, resume=resume, session=session,
                                                           overrides=frozenset(iknow))
     except (ConfigError, ValueError, HardeningError, OSError, NotImplementedError) as e:
@@ -63,8 +58,6 @@ def command(
         console.print(Syntax(compose_yaml, "yaml", theme="ansi_dark"))
     print_extensions(plan)
     _, resolved = read_effective(sd.effective)
-    for line in selection_lines(sd, cfg, plan, used):
-        console.print(f"[bold]{line}[/bold]")
     if resolved.get("model"):
         m = resolved["model"]
         console.print(f"    [bold]resolved at last launch[/bold] ({resolved.get('at', '?')}): model {m.get('model')}, "

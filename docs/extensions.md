@@ -66,7 +66,6 @@ Legend:
 | `auto` | bool | | | | a library, added when required |
 | `selectable` | bool | | | | `false`: a library only |
 | `settings` | map name → `{type, default, required, …}` | | | | `type`: `string`, `enum` (`values`), `bool`, `int`, `number`, `list`, `map`, `secret`, `path` (`within: session`), `ca` (a CA PEM its `trust` sidecars trust, checked and copied by core); `pattern`, `also` (literals accepted besides the type, e.g. `auto`). A `secret` is a `keychain:`/`env:` reference, never a value. `"*"`: free-form, any key, none checked (a null is unset) |
-| `profiles` | `{select: <string setting>, from: <map setting>}` | | | | named settings, one chosen: `from` holds entries (name → settings), `select` picks one (or `glove up/plan/check --use NAME`). Core overlays the chosen entry on the other settings before validating them (mappings merge, a null removes). Entries also come from `$GLOVE_HOME/profiles/<extension>.yml` (key `from`); a session's entry replaces the library's of that name. With a choice made, every entry is checked, chosen or not (without one the library is not read; it must be writable only by you). Not with `settings: "*"`. llm's `use:`/`models:` is the example |
 | `host_files` | bool | | | yes | the hooks read files in the session directory that no other key declares (see [the context](#the-context)) |
 | `validate` | list of `{when, error}` or `{when, require, message}` | items | | | cross-setting rules, checked when the session is planned |
 | `exports` | map | | `add` | | values other extensions and templates read; a slot's are typed ([slot exports](#slot-exports)) |
@@ -158,6 +157,7 @@ is optional.
 
 | hook | signature | when | may | returns |
 |---|---|---|---|---|
+| `settings` | `(ctx, given)` | before core reads the settings (every command that plans); trusted extensions only | read its own files and `glove_home()`; `ctx` has only `name` and `assets` | the settings to validate in place of `given` (llm: `use:` lays a `models:` entry over the rest) |
 | `contribute` | `(ctx)` | planning (`check`, `plan`, `up`, `doctor`), in dependency order | read host files | manifest keys (`hook` column above) |
 | `materialize` | `(ctx)` | rendering (`plan`, `up`) | write under `ctx.state_dir` (and its export dirs) | `None` |
 | `forwarder` | `(ctx, endpoint)` | the network plan; the `forwarder` slot's provider only | nothing (pure) | `{service, facts, aliases}`, or `None` for core's own forwarder |
@@ -264,7 +264,7 @@ signatures, so a change is deliberate.
 | errors | `ConfigError`, `ExtensionError` (a `ConfigError`; both print as one line) |
 | the hook protocol | `HookContext`, `VerifyTools` (a `verify` hook's), `hook` |
 | secrets (values stay in memory) | `resolve_secret`, `is_secret_ref`, `keychain_service`, `secret_exists` (an item is there; nothing read on macOS), `is_secret_env_name`; `keychain_tool()` (the host's credential store CLI: `security` or `secret-tool`, else a `ConfigError`), `secret_service_attrs(service)` (an item's `secret-tool` attributes), `KEYCHAIN_PARTS` (the head of a value stored in parts) and `NO_STORE` (the `env:` hint), for the in-tree `keychain` library, whose `store.keychain_set` writes one |
-| host paths (core's own rules) | `host_path`, `existing_host_path`, `overlaps`, `exposes_private` (a path the harness must never see, e.g. `.glove/`), `resolve_ca_file` |
+| host paths (core's own rules) | `glove_home` (`~/.glove`, or `$GLOVE_HOME`), `host_path`, `existing_host_path`, `overlaps`, `exposes_private` (a path the harness must never see, e.g. `.glove/`), `foreign_writer` (why another user could change a file: core's ownership rule for what it loads), `resolve_ca_file` |
 | naming | `scoped(session_id, name)` (`glove-<id>-<name>`, a container, network or volume of the session), `HOST_GLOB` |
 | image building | `apt_bootstrap`, `STAGE_IGNORE`, `run_body`, `fetch_steps` (a checksum-checked download), `uv_python_steps` (uv and a CPython in the shared `UV_HOME`: installed once, whichever extensions ask) |
 | the session's enforcer | `tools_run_browsers(enforcer, options)` (can Chromium start in a shell command?) |

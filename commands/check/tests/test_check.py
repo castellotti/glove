@@ -42,23 +42,17 @@ def test_check_asks_the_llm_server_only_from_a_container(home, tmp_path, monkeyp
     assert len(asked) == 1
 
 
-TARGETS = lan_llm(", use: a, models: {a: {api_key: 'env:KEY_A'}, b: {api_key: 'env:KEY_B'}, c: {endpoint: 'x:1'}}")
-
-
-def test_check_verifies_only_the_selected_targets_key(home, tmp_path, monkeypatch):
+def test_check_verifies_only_the_chosen_targets_key(home, tmp_path, monkeypatch):
     monkeypatch.delenv("KEY_A", raising=False)
     monkeypatch.delenv("KEY_B", raising=False)
-    d = make_session(tmp_path / "s", llm=TARGETS)
-    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline"])
-    assert "llm: use a (session)" in result.output and "KEY_A is not set" in result.output
-    assert "KEY_B" not in result.output
-    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline", "--use", "c"])
-    assert "llm: use c (--use)" in result.output and "KEY_A" not in result.output and "secret llm" not in result.output
-    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline", "--use", "zz"])
-    assert result.exit_code == 1 and "llm.use: 'zz' is not in models (session: ['a', 'b', 'c']" in result.output
+    llm = lan_llm(", use: a, models: {a: {api_key: 'env:KEY_A'}, b: {api_key: 'env:KEY_B'}}")
+    result = runner.invoke(app, ["check", str(make_session(tmp_path / "s", llm=llm)), "--no-container", "--offline"])
+    assert "KEY_A is not set" in result.output and "KEY_B" not in result.output, result.output
 
 
-def test_check_refuses_a_use_no_extension_takes(home, tmp_path):
-    d = make_session(tmp_path / "s")
-    result = runner.invoke(app, ["check", str(d), "--no-container", "--offline", "--use", "nope=a"])
-    assert result.exit_code == 1 and "--use nope=a: give EXT=NAME, EXT one of ['llm']" in result.output
+def test_check_ignores_a_placeholder_the_chosen_target_overrides(home, tmp_path):
+    llm = lan_llm(", api_key: 'keychain:<set-me>', use: a, "
+                  "models: {a: {api_key: null}, b: {extra_models: ['<set-me>']}}")
+    result = runner.invoke(app, ["check", str(make_session(tmp_path / "s", llm=llm)), "--no-container", "--offline"])
+    assert "placeholders" not in result.output and "secret llm" not in result.output, result.output
+    assert "extensions: " in result.output  # it planned

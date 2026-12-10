@@ -16,7 +16,7 @@ extensions:
     model: auto
     # api_key: keychain:<set-me>
     # Several servers? Name each under `models:` (or in ~/.glove/profiles/llm.yml) and pick one with
-    # `use:` or `glove up --use <name>`; an entry overrides the keys above (extensions/llm/README.md).
+    # `use:`; an entry overrides the keys above (extensions/llm/README.md).
     # use: local-llama
     # models:
     #   local-llama: {location: host, endpoint: "localhost:8080"}

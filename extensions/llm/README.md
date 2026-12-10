@@ -41,8 +41,7 @@ Settings that are not about the model go in the
 ## Several models: `use:` and `models:`
 
 A session that switches between servers or models names each target once and
-picks one with `use:` (or `glove up --use <name>` for one launch; `glove plan`
-and `glove check` take `--use` too):
+picks one with `use:` (edit it to switch):
 
 ```yaml
   llm:
@@ -77,8 +76,10 @@ and `glove check` take `--use` too):
   session's entry **replaces** a library entry of the same name whole (no
   merge between the two); give a variant its own name instead.
 - **Every entry is checked**, chosen or not, in any session with a `use:`: an
-  unknown key or a bad value in a target you are not using fails `glove check`
-  now, not on the day you switch. A session without `use:` never reads the
+  unknown key, or an `api_key` that is not a reference, in a target you are not
+  using fails `glove check` now, not on the day you switch. (The values of the
+  chosen entry are checked as a flat `llm:` block; the others' values when you
+  pick them.) A session without `use:` never reads the
   library, so a typo there breaks only the sessions that use it.
   An entry may not set `use` or `models`. A library entry holds `api_key`
   references (`keychain:`/`env:`) only, like the session file. The library and
@@ -86,11 +87,12 @@ and `glove check` take `--use` too):
 - **Only the chosen target's key counts.** `glove check` looks up only its
   Keychain item, and only it reaches the launch.
 - `models:` without `use:` is an error (pick one); the library alone is fine.
-- `glove plan` and `glove check` print the choice, e.g. `llm: use local-big
-  (library)` (the source: `session`, `library` or `--use`). `glove up` records it
-  in `.glove/effective.yml`; when the last launch chose another target (a
-  `--use`), `glove plan`/`check`/`policy` say so and how to pick that one. They always
-  plan the session file's `use:` unless given `--use`.
+- `glove check` names the choice (`… (use local-big)`), and only the chosen
+  target's `<set-me>`s stop `glove up`. A resumed session warns when the chosen
+  target's settings changed, a library entry's included.
+- How it works: llm's `settings` hook (`hooks.py`) does the choosing and the
+  merge before core reads any setting, so core and every other hook see one
+  flat `llm:` block.
 
 ## Auth
 

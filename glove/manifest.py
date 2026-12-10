@@ -35,7 +35,7 @@ KEYS = {
     "services": Key(str), "images": Key(dict), "privileges": Key(dict, "add"), "limits": Key(dict),
     "secrets": Key(dict), "channels": Key(dict, "add"), "outputs": Key(dict), "inputs": Key(dict),
     "mounts": Key(dict), "trust": Key(list, "cat"), "verify": Key(list, "cat"), "harness": Key(dict, "add"),
-    "hooks": Key(str), "cli": Key(str), "profiles": Key(dict),
+    "hooks": Key(str), "cli": Key(str),
     # hook-only: values that exist only at plan time
     "vars": Key(None, "add"),  # the extension's own compose fragment ({{ vars.x }})
     "egress_hosts": Key(None, "cat"),  # names its sidecars reach (doctor: does the egress admit them?)
@@ -63,14 +63,6 @@ def check_manifest(name: str, raw: dict[str, Any]) -> None:
     for k, v in raw.items():
         if v is not None and not _is(v, KEYS[k].type) and not (k == "settings" and v == "*"):  # free-form
             raise ExtensionError(f"extension {name!r}: `{k}` must be a {KEYS[k].type.__name__}")
-    p, s = raw.get("profiles"), raw.get("settings")
-    if p is None:
-        return
-    types = {k: (s.get(v) or {}).get("type") if isinstance(s, dict) and isinstance(v, str) else None
-             for k, v in p.items()}
-    if types != {"select": "string", "from": "map"}:
-        raise ExtensionError(f"extension {name!r}: `profiles` is {{select: <a string setting>, from: <a map "
-                             "setting>}}, with declared settings (not `settings: \"*\"`)")
 
 
 def check_contribution(name: str, out: Any) -> dict[str, Any]:

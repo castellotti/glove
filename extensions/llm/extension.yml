@@ -16,8 +16,7 @@ settings:
   harness:      { type: map, default: {} }                          # this model's native harness config (thinking, compaction, …)
   use:          { type: string }                                    # a name from `models` or ~/.glove/profiles/llm.yml
   models:       { type: map, default: {} }                          # name → any settings above; `use:` picks one
-# Several targets: `use:` overlays its `models:` entry on the other settings (README "Several models")
-profiles: { select: use, from: models }
+# Several targets: hooks.py `settings` lays the `use:` entry over the rest (README "Several models")
 hooks: hooks.py
 # With an API key or a subscription token, the key lives only in the llm-auth
 # sidecar: the harness's `llm` forwarder leads to it, and it dials the server

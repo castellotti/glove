@@ -128,7 +128,7 @@ extensions:                 # name → settings; unlisted = nothing in the sessi
       defaultThinkingLevel: xhigh
       compaction: { reserveTokens: 49152, keepRecentTokens: 32000 }
     # use: lan-server       # several targets: name each under `models:` (or in ~/.glove/profiles/llm.yml),
-    # models: { lan-server: { location: lan, endpoint: "<host>:8080" } }   # pick one; `glove up --use <name>`
+    # models: { lan-server: { location: lan, endpoint: "<host>:8080" } }   # pick one
   vpn:                      # egress: exactly one of vpn | tor | direct
     provider: <set-me>      # a gluetun provider name, or custom
     wireguard_key: keychain:my-vpn-wg
@@ -191,8 +191,7 @@ projects/web}]}}`. See [extensions/toolchains/README.md](extensions/toolchains/R
 Several LLM targets in one session: see
 [extensions/llm/README.md "Several models"](extensions/llm/README.md#several-models-use-and-models).
 Targets shared by several sessions live in `~/.glove/profiles/llm.yml`
-(`$GLOVE_HOME/profiles/<extension>.yml`: an extension whose manifest declares
-`profiles` reads its named entries from there).
+(`$GLOVE_HOME/profiles/llm.yml`).
 
 Each session gets a /24 from `subnet_pool` in `~/.glove/config.yml` (default
 `172.31.0.0/16`), recorded in the registry, and each of its networks a /28 of

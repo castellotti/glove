@@ -17,7 +17,7 @@ from glove.api.commands import (
     load_registry,
     load_session_file,
     materialize_session,
-    placeholders_left,
+    placeholders_to_set,
     sync_registry,
     template_drift,
 )
@@ -52,7 +52,7 @@ def command(
     except (SessionError, RegistryError) as e:
         raise fail(str(e)) from e
     console.print(f"[green]✓[/green] session [bold]{sid}[/bold] from template [cyan]{template}[/cyan] at {sd.root}")
-    todo = placeholders_left(raw)
+    todo = placeholders_to_set(raw)
     if todo:
         console.print(f"  set these in [cyan]{sd.file}[/cyan]: {', '.join(todo)}")
     cd = "" if sd.root == Path.cwd().resolve() else f"cd {sd.root} && "

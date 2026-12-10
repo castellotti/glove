@@ -13,20 +13,17 @@ from glove.api.commands import (
     DIR_ARG,
     PLACEHOLDER,
     SCHEMA_VERSION,
-    USE,
     Check,
-    apply_use,
     build_session_plan,
     extension_checks,
     fail,
     get_runtime,
     open_session,
-    placeholders_left,
+    placeholders_to_set,
     print_checks,
     probe_direct,
     run_doctor,
     secret_refs,
-    selection_lines,
     session_bind_layer,
     template_drift,
 )
@@ -38,7 +35,6 @@ def command(
     directory: Path | None = DIR_ARG,
     no_container: bool = typer.Option(False, "--no-container", help="skip container probes (host-only, fast)"),
     offline: bool = typer.Option(False, "--offline", help="contact nothing the session reaches (e.g. the LLM server)"),
-    use: str | None = USE,
 ) -> None:
     """Validate the session file, check its secrets exist (never reads them),
     run doctor for its runtime, enforcer and extensions, and (unless --offline
@@ -46,12 +42,11 @@ def command(
     container (never from this machine)."""
     try:
         sd, raw, sid, cfg = open_session(directory, register=False)
-        used = apply_use(cfg, use)
     except (ConfigError, ValueError) as e:
         raise fail(str(e)) from e
     checks: list[Check] = [Check("session file", "ok", f"{sd.file} (schema v{SCHEMA_VERSION})")]
     plan = None
-    todo = placeholders_left(raw)
+    todo = placeholders_to_set(raw)
     if todo:
         checks.append(Check("placeholders", "fail", f"still {PLACEHOLDER}: {', '.join(todo)}"))
     else:
@@ -59,7 +54,6 @@ def command(
             plan = build_session_plan(cfg, home_dir=str(sd.home), cwd=str(sd.work), state_dir=str(sd.ext),
                                       session_dir=str(sd.root), bind_layer=session_bind_layer(cfg))
             checks.append(Check("plan", "ok", "extensions: " + ", ".join(a.name for a in plan.composition.active)))
-            checks += [Check("profile", "info", ln) for ln in selection_lines(sd, cfg, plan, used)]
             try:  # in memory: every render-time invariant, for this runtime
                 n = len(yaml.safe_load(get_runtime(cfg.runtime).render(plan, sd.state).compose_yaml)["services"])
                 checks.append(Check("render", "ok", f"{cfg.runtime}: {n} services"))
