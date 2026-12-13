@@ -2,6 +2,8 @@ api: 2
 name: llm
 summary: The inference engine — pick a provider like a gluetun VPN provider; the harness reaches it only through one forwarder.
 provides: [inference]
+requires:  # `use:` picks a target with the profiles library (hooks.py `settings`)
+  - { extension: profiles, when: { use: { set: true } } }
 settings:
   provider:     { type: enum, required: true,
                   values: [openai-compatible, openai-responses-compatible, anthropic-compatible, llama.cpp, ollama, lmstudio, openai, anthropic, mistral, openrouter] }

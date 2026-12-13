@@ -4,6 +4,7 @@ summary: Route all session egress through a gluetun VPN tunnel (WireGuard or Ope
 provides: [egress]
 requires:
   - { extension: exitcheck }          # the exit-confirmed check (verify hook)
+  - { extension: profiles, when: { use: { set: true } } }   # `use:` (hooks.py `settings`)
 settings:
   provider:         { type: string, required: true }   # any gluetun VPN_SERVICE_PROVIDER, or `custom`
   type:             { type: enum, values: [wireguard, openvpn], default: wireguard }
@@ -16,8 +17,8 @@ settings:
   countries:        { type: list, default: [] }      # gluetun's server filters: a named provider only (custom has no list)
   cities:           { type: list, default: [] }
   hostnames:        { type: list, default: [] }
-  # An executable in the session's local/ that registers a fresh WireGuard key
-  # at every `glove up` (see README): user/pass on stdin, WIREGUARD_* on stdout.
+  # An executable in the session's local/ (or `profiles:<path>`, in ~/.glove/profiles/) that registers
+  # a fresh WireGuard key at every `glove up` (see README): user/pass on stdin, WIREGUARD_* on stdout.
   register_hook:    { type: path, within: session }
   register_user:    { type: secret }
   register_pass:    { type: secret }
@@ -35,6 +36,9 @@ settings:
   dns_upstream:     { type: list, default: [quad9], pattern: '[A-Za-z0-9._-]+' }                  # DNS_UPSTREAM_RESOLVERS
   health_targets:   { type: list, default: ["dns.quad9.net:443"], pattern: '[A-Za-z0-9.:\[\]-]+' }  # HEALTH_TARGET_ADDRESSES
   health_icmp:      { type: list, default: [9.9.9.9], pattern: '[0-9A-Fa-f.:]+' }                 # HEALTH_ICMP_TARGET_IPS
+  # A named VPN: from `vpns:`, else ~/.glove/profiles/vpn.yml (`default`: its `default:`), laid over the rest
+  use:              { type: string }
+  vpns:             { type: map, default: {} }            # name → any settings above
 validate:
   - when: { type: wireguard, wireguard_key: null, register_hook: null }
     error: "set `wireguard_key: keychain:<service>` (store it with `glove keychain set <service>`) or a `register_hook`"

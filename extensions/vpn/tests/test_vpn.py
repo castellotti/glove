@@ -278,3 +278,84 @@ def test_diagnose_reads_the_tun_counter():
     assert "passes traffic" in HOOKS.diagnose(ctx, check, lambda s, a: (0, "1234"))
     assert "no tunnel interface" in HOOKS.diagnose(ctx, check, lambda s, a: (1, ""))
     assert HOOKS.diagnose(ctx, {"service": "other"}, lambda s, a: (0, "0")) is None
+
+
+# --- `use:`: a named VPN from `vpns:` or ~/.glove/profiles/vpn.yml ----------------------------------
+
+HOOKED = {"provider": "custom", "register_hook": "hooks/register.sh", "register_user": "keychain:u",
+          "register_pass": "keychain:p", "location": "region_2"}
+FIXED = {"provider": "custom", "wireguard_key": "keychain:wg", "public_key": KEY, "endpoint": "192.0.2.1:51820",
+         "addresses": "10.0.0.2/32"}
+
+
+def _vpn_library(home, **doc) -> Path:
+    path = home / "profiles" / "vpn.yml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(doc))
+    return path
+
+
+def _away(tmp_path: Path) -> Path:
+    """The session's work dir beside GLOVE_HOME, not around it (observe's export dir is in there)."""
+    (tmp_path / "s").mkdir()
+    return tmp_path / "s"
+
+
+def test_a_named_vpn_renders_as_the_flat_one(home, tmp_path):
+    tmp_path = _away(tmp_path)
+    _, flat = _render(tmp_path, **FIXED)
+    _vpn_library(home, default="here", vpns={"here": FIXED, "there": HOOKED})
+    _, lib = _render(tmp_path, use="default")
+    _, mine = _render(tmp_path, use="x", vpns={"x": FIXED})
+    assert lib["services"] == flat["services"] == mine["services"]
+
+
+def test_a_library_hook_lives_in_the_library(home, tmp_path):
+    tmp_path = _away(tmp_path)
+    _vpn_library(home, vpns={"there": HOOKED})
+    plan, _ = _render(tmp_path, use="there")
+    vpn = next(a for a in plan.composition.active if a.name == "vpn")
+    assert vpn.settings["register_hook"] == "profiles:hooks/register.sh"
+    assert [a.name for a in plan.composition.active if a.name == "profiles"] == ["profiles"]
+    hook = _hook(home / "profiles", "read u; read p; [ \"$VPN_LOCATION\" = region_2 ] || exit 3\n"
+                 f"echo WIREGUARD_PRIVATE_KEY={KEY}\necho WIREGUARD_PUBLIC_KEY=pub\n"
+                 "echo WIREGUARD_ENDPOINT_IP=192.0.2.1\necho WIREGUARD_ENDPOINT_PORT=1337\n"
+                 "echo WIREGUARD_ADDRESSES=10.1.2.3/32\n", name="hooks/register.sh")
+    assert HOOKS.hook_path(tmp_path, "profiles:hooks/register.sh") == hook.resolve()
+    out = HOOKS.launch_env(hook_ctx(settings=dict(vpn.settings), session_dir=tmp_path), str)
+    assert out["secrets"] == {"wireguard_private_key": KEY}
+
+
+def test_a_library_hook_must_stay_in_the_library(home, tmp_path):
+    sess = _away(tmp_path)
+    _hook(tmp_path, "exit 0\n", name="out.sh")
+    (home / "profiles").mkdir(parents=True)
+    os.symlink(tmp_path / "out.sh", home / "profiles" / "link.sh")
+    with pytest.raises(ValueError, match=r"vpn\.register_hook: .* resolves outside"):
+        HOOKS.hook_path(sess, "profiles:link.sh")
+    _hook(home / "profiles", "exit 0\n", name="noexec.sh", mode=0o644)
+    with pytest.raises(ValueError, match="not an executable"):
+        HOOKS.hook_path(sess, "profiles:noexec.sh")
+    _hook(home / "profiles", "exit 0\n", name="s/work/r.sh")  # a session kept in there: the agent writes work/
+    with pytest.raises(ValueError, match="inside the session directory"):
+        HOOKS.hook_path(home / "profiles" / "s", "profiles:s/work/r.sh")
+
+
+@pytest.mark.parametrize(("entry", "said"), [
+    ({"provder": "x"}, r"vpn.vpns.y: unknown setting\(s\) \['provder'\]"),
+    ({"use": "x"}, r"unknown setting\(s\) \['use'\]"),
+    ({"wireguard_key": "abc"}, r"vpn.vpns.y.wireguard_key is a secret"),
+    ({"register_pass": "hunter2"}, r"vpn.vpns.y.register_pass is a secret"),
+    ("nope", r"vpn.vpns.y must be a mapping of settings"),
+])
+def test_every_vpns_entry_is_checked(home, tmp_path, entry, said):
+    tmp_path = _away(tmp_path)
+    with pytest.raises(ExtensionError, match=said):
+        _render(tmp_path, use="x", vpns={"x": FIXED, "y": entry})
+
+
+def test_an_unknown_vpn_names_both_sources(home, tmp_path):
+    tmp_path = _away(tmp_path)
+    path = _vpn_library(home, vpns={"c": FIXED})
+    with pytest.raises(ExtensionError, match=rf"vpn.use: 'q' is not in vpns \(session: \[\]; {path}: \['c'\]\)"):
+        _render(tmp_path, use="q")

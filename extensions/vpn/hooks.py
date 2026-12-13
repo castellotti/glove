@@ -1,10 +1,13 @@
 """`vpn` extension hooks: the WireGuard register hook and tunnel diagnosis.
 
+`settings()` runs first: `use:` picks a named VPN from `vpns:`, else from
+`~/.glove/profiles/vpn.yml` (the `profiles` library), and lays it over the rest.
+
 `launch_env()` runs on the host at `glove up`. With `register_hook` set it runs
 that executable (it must live in the session's `local/`, which is never
-mounted into the harness) with the account username and password on stdin, one
-per line, and `location` (if set) as VPN_LOCATION in its environment, and reads
-`WIREGUARD_*=value` lines from its stdout:
+mounted into the harness, or in `~/.glove/profiles/`: `profiles:<path>`) with
+the account username and password on stdin, one per line, and `location` (if
+set) as VPN_LOCATION in its environment, and reads `WIREGUARD_*=value` lines from its stdout:
 
     WIREGUARD_PRIVATE_KEY  → the gluetun compose secret (memory only)
     WIREGUARD_PUBLIC_KEY, WIREGUARD_ENDPOINT_IP, WIREGUARD_ENDPOINT_PORT,
@@ -26,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from extensions.exitcheck.exitcheck import verify  # noqa: F401 (exit-confirmed: the exit gluetun publishes)
+from extensions.profiles.profiles import PREFIX, choose, entry_check, library_file
 from glove.api import HookContext, hook
 
 WG_KEY = re.compile(r"^[A-Za-z0-9+/]{43}=\Z")
@@ -35,6 +39,19 @@ HOOK_KEYS = ("WIREGUARD_PRIVATE_KEY", "WIREGUARD_PUBLIC_KEY", "WIREGUARD_ENDPOIN
 
 class VpnError(ValueError):
     pass
+
+
+# A `vpns:` entry may set any setting but the choice itself, and `like` (the entry it is laid over)
+_check_entries = entry_check(Path(__file__).parent / "extension.yml", "vpns", VpnError)
+
+
+@hook
+def settings(ctx: HookContext, given: dict[str, Any]) -> dict[str, Any]:
+    """`use:` names a VPN in `vpns:`, else in `~/.glove/profiles/vpn.yml` (`default`: its `default:`),
+    laid over the other settings; `vpns` goes, `use` stays. A library entry's `register_hook` is relative
+    to the library's directory (`profiles:<path>`)."""
+    return choose(given, ext="vpn", key="vpns", file="vpn.yml", check=_check_entries, error=VpnError,
+                  paths=("register_hook",))
 
 
 @hook
@@ -59,19 +76,29 @@ def contribute(ctx: HookContext) -> dict[str, Any]:
             raise VpnError("vpn: set either `wireguard_key` or `register_hook`, not both")
         if not s.get("register_user") or not s.get("register_pass"):
             raise VpnError("vpn.register_hook needs `register_user` and `register_pass` (keychain:<service> refs)")
-        if not str(s["register_hook"]).startswith("local/"):
+        if not str(s["register_hook"]).startswith(("local/", PREFIX)):
             raise VpnError("vpn.register_hook must be in the session's local/ directory (never mounted into the "
-                           f"harness), e.g. local/register.sh — got {s['register_hook']!r}")
+                           f"harness), e.g. local/register.sh, or {PREFIX}<path> in ~/.glove/profiles/ — got "
+                           f"{s['register_hook']!r}")
     return {}
 
 
 def hook_path(session_dir: Path, rel: str) -> Path:
-    """The hook's real path; it must resolve inside `<session>/local/`, so a
-    symlink cannot point it at something the agent can write (work/)."""
-    local = (session_dir / "local").resolve()
-    path = (session_dir / rel).resolve()
-    if not path.is_relative_to(local):
-        raise VpnError(f"vpn.register_hook {rel!r} resolves outside the session's local/ directory ({path})")
+    """The hook's real path; it must resolve inside `<session>/local/` (or, `profiles:<path>`, inside
+    ~/.glove/profiles/, writable by you only, and outside the session directory), so a symlink cannot
+    point it at something the agent can write (work/)."""
+    if rel.startswith(PREFIX):
+        try:
+            path = library_file(rel, VpnError)
+        except VpnError as e:
+            raise VpnError(f"vpn.register_hook: {e}") from None
+        if path.is_relative_to(session_dir.resolve()):  # a session kept under ~/.glove/profiles/
+            raise VpnError(f"vpn.register_hook {rel!r} is inside the session directory ({path}): use local/")
+    else:
+        local = (session_dir / "local").resolve()
+        path = (session_dir / rel).resolve()
+        if not path.is_relative_to(local):
+            raise VpnError(f"vpn.register_hook {rel!r} resolves outside the session's local/ directory ({path})")
     if not path.is_file() or not os.access(path, os.X_OK):
         raise VpnError(f"vpn.register_hook {path} is not an executable file")
     return path

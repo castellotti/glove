@@ -40,8 +40,8 @@ def _library(home, text: str | None = None, **models) -> Path:
     return path
 
 
-def _eff(given: dict) -> dict:
-    return validate_settings(discover()["llm"], given)
+def _eff(given: dict, harness: str = "pi") -> dict:
+    return validate_settings(discover()["llm"], given, harness)
 
 
 # --- planning ----------------------------------------------------------------------------
@@ -103,6 +103,23 @@ def test_mappings_merge_and_a_null_removes(home):
     got = _eff({**BASE, "api_key": "keychain:shared", "harness": {"a": 1, "c": {"k": 30000, "r": 1}}, "use": "x",
                 "models": {"x": {"api_key": None, "harness": {"a": None, "c": {"r": 81920}, "d": {"e": None}}}}})
     assert got["api_key"] is None and got["harness"] == {"c": {"k": 30000, "r": 81920}, "d": {}}
+
+
+@pytest.mark.parametrize(("harness", "want"), [
+    ("pi", {"a": 1, "c": {"k": 1, "r": 2}}),
+    ("vibe", {"a": 1, "c": {"k": 1}, "v": True}),
+    ("claude-code", {"a": 1, "c": {"k": 1}}),
+])
+def test_an_entry_sets_each_harness_its_own_settings(home, harness, want):
+    _library(home, x={"harness": {"c": {"k": 1}}, "harnesses": {"pi": {"c": {"r": 2}}, "vibe": {"v": True}}})
+    got = _eff({**BASE, "harness": {"a": 1}, "use": "x"}, harness)
+    assert got["harness"] == want and "harnesses" not in got
+
+
+@pytest.mark.parametrize("bad", ["x", {"pi": "x"}])
+def test_harnesses_maps_a_harness_to_settings(home, bad):
+    with pytest.raises(ExtensionError, match=r"llm.models.x.harnesses must map a harness name"):
+        _eff({**BASE, "use": "x", "models": {"x": {"harnesses": bad}}})
 
 
 @pytest.mark.parametrize(("shared", "entry", "want"), [
@@ -197,3 +214,43 @@ def test_the_doctor_names_the_target(home, tmp_path):
     plan, _ = _plan(tmp_path, {**SHARED, "use": "local", "models": {"local": LOCAL}})
     a = next(x for x in plan.composition.active if x.name == "llm")
     assert "(use local)" in call_hook(plan.composition, a, "doctor", None)[0][2]
+
+
+# --- `like:` (a variant names its base) and `reasoning_levels` -------------------------------------
+
+
+def test_a_variant_is_laid_over_the_entry_it_is_like(home):
+    _library(home, lan={**LAN, "harnesses": {"pi": {"compaction": {"keepRecentTokens": 32000}}}})
+    eff = _eff({**SHARED, "use": "lan-128k", "models": {"lan-128k": {
+        "like": "lan", "capabilities": {"context_window": 131072},
+        "harnesses": {"pi": {"compaction": {"reserveTokens": 40960}}}}}})
+    assert eff["endpoint"] == "lan.test:8080" and eff["api_key"] == "keychain:test-lan"
+    assert eff["capabilities"] == {"vision": True, "context_window": 131072, "max_tokens": 32768}
+    assert eff["harness"]["compaction"] == {"reserveTokens": 40960, "keepRecentTokens": 32000}
+    assert "like" not in eff and eff["use"] == "lan-128k"
+
+
+@pytest.mark.parametrize("like", ["nope", "v", "w"])
+def test_like_names_another_entry_without_its_own_like(home, like):
+    _library(home, lan=LAN)
+    models = {"v": {"like": like}, "w": {"like": "lan"}}
+    with pytest.raises(ExtensionError, match="must name another entry"):
+        _eff({**SHARED, "use": "v", "models": models})
+
+
+@pytest.mark.parametrize("levels", [[], "xhigh", ["xhigh", "hot"], [{"xhigh": 1}]])
+def test_reasoning_levels_lists_known_efforts(home, tmp_path, levels):
+    with pytest.raises(ExtensionError, match="reasoning_levels must list"):
+        _plan(tmp_path, {**FLAT, "capabilities": {"reasoning": True, "reasoning_levels": levels}})
+
+
+def test_a_bad_like_in_the_library_names_the_library(home):
+    path = _library(home, lan=LAN, v={"like": "v"})
+    with pytest.raises(ExtensionError, match=f"{path}: models.v.like"):
+        _eff({**SHARED, "use": "v"})
+
+
+def test_use_default_is_the_librarys_default(home):
+    _library(home, "default: lan\nmodels:\n  lan: {endpoint: 'lan.test:8080'}\n  other: {endpoint: 'o:1'}\n")
+    got = _eff({**BASE, "use": "default"})
+    assert got["use"] == "lan" and got["endpoint"] == "lan.test:8080"

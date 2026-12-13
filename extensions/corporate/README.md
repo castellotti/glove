@@ -47,7 +47,7 @@ with a public host standing in for a corporate one. To check the real thing,
 with the corporate VPN connected, from the glove repo:
 
 ```sh
-glove new corporate /tmp/corp-check && cd /tmp/corp-check
+glove new /tmp/corp-check -t corporate && cd /tmp/corp-check
 $EDITOR glove-session.yml   # llm, and corporate: allow_domains/probe_url for one internal host
 glove check && glove up     # verify: example.com refused, probe_url answers
 ```

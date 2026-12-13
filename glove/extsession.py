@@ -91,12 +91,12 @@ def ext_session(name: str, directory: Path | None = None, *, launched: bool = Tr
     m = discover().get(name)
     if name not in given or m is None:
         raise ExtensionError(f"{sd.file}: the {name} extension is not enabled")
-    return _session(sd, sid, sdm.session_provider(sd), m, given[name])
+    return _session(sd, sid, sdm.session_provider(sd), m, given[name], str(raw.get("harness") or ""))
 
 
-def _session(sd: sdm.SessionDir, sid: str | None, runtime: str, m: Manifest, raw: Any) -> ExtSession:
+def _session(sd: sdm.SessionDir, sid: str | None, runtime: str, m: Manifest, raw: Any, harness: str = "") -> ExtSession:
     return ExtSession(name=m.name, root=sd.root, file=sd.file, work=sd.work, id=sid, runtime=runtime,
-                      compose_file=sd.compose, settings=validate_settings(m, raw), manifest=m)
+                      compose_file=sd.compose, settings=validate_settings(m, raw, harness), manifest=m)
 
 
 def run_teardown(sd: sdm.SessionDir, sid: str, runtime: str, given: Mapping[str, Any], *,

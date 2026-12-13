@@ -213,6 +213,36 @@ def test_pi_models_follow_descriptor_capabilities(tmp_path, vision, expected):
     assert m["reasoning"] is True and "thinkingLevelMap" in m
 
 
+def test_pi_offers_only_the_levels_the_model_accepts(tmp_path):
+    llm = {**STUB_LLM, "capabilities": {"reasoning": True, "reasoning_levels": ["xhigh", "high", "low"]}}
+    _, _, home = _home("pi", tmp_path, llm=llm, extensions={})
+    m = json.loads((home / ".pi" / "agent" / "models.json").read_text())["providers"]["glove"]["models"][0]
+    assert m["thinkingLevelMap"] == {"off": None, "minimal": None, "low": "low", "medium": None, "high": "high",
+                                     "xhigh": "xhigh", "max": None}
+
+
+def test_pi_starts_at_a_level_the_model_has(tmp_path):
+    llm = {**STUB_LLM, "capabilities": {"reasoning": True, "reasoning_levels": ["xhigh", "high"]}}
+    _, _, home = _home("pi", tmp_path, llm=llm, extensions={})
+    assert json.loads((home / ".pi" / "agent" / "settings.json").read_text())["defaultThinkingLevel"] == "high"
+
+
+def test_pi_thinking_is_what_glove_new_asks():
+    from glove.harness import adapter_call, get_profile
+
+    pi = get_profile("pi")
+    assert adapter_call(pi, "thinking", ["xhigh", "medium", "low", "none"]) == (
+        "defaultThinkingLevel", ["off", "low", "medium", "xhigh"], "low")
+    # no levels (or not a list): the map Pi got before (a level left out is sent as named, xhigh/max only mapped)
+    for levels in (None, "xhigh"):
+        assert adapter_call(pi, "thinking", levels)[1] == ["off", "minimal", "low", "medium", "high", "xhigh"]
+    assert adapter_call(pi, "thinking", ["xhigh", "high"])[2] == "high"  # no low: the next level up
+    assert adapter_call(pi, "thinking", ["none", "minimal"])[2] == "minimal"  # none up: the next down
+    assert adapter_call(pi, "context_settings", 131072, 65536) == {"compaction": {"reserveTokens": 73728}}
+    assert adapter_call(pi, "context_settings", 500000, 65536) == {"compaction": {"reserveTokens": 100000}}
+    assert adapter_call(get_profile("vibe"), "thinking", None) is None
+
+
 def test_vibe_supports_images_follows_vision(tmp_path):
     llm = {**STUB_LLM, "capabilities": {"vision": False}}
     _, _, home = _home("vibe", tmp_path, llm=llm, extensions={})

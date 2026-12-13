@@ -68,7 +68,52 @@ WIREGUARD_ADDRESSES=…
 
 The private key goes to gluetun as a compose secret. The other values go into
 gluetun's environment for that `compose up` only. The hook path must resolve
-inside `local/`, so a symlink into `work/` is refused.
+inside `local/`, so a symlink into `work/` is refused. A hook shared by several
+sessions can live in `~/.glove/profiles/` instead: `register_hook:
+profiles:<path>` (see "Named VPNs").
+
+## Named VPNs: `use:` and `vpns:`
+
+As with llm's models, a session can name its VPN instead of spelling it out:
+`vpn: {use: <name>}` picks an entry from `vpns:` in the session, else from
+`~/.glove/profiles/vpn.yml` (`$GLOVE_HOME/profiles/vpn.yml`), and lays it over
+the other `vpn` settings (the `profiles` library, shared with llm). The library
+keeps the provider, the key references and the hook, so the session file holds
+a name only:
+
+```yaml
+# ~/.glove/profiles/vpn.yml (yours, writable by you only)
+default: home-region            # what `use: default` picks
+vpns:
+  home-region:
+    provider: custom
+    register_hook: hooks/register.sh   # relative to ~/.glove/profiles/
+    register_user: keychain:my-vpn-user
+    register_pass: keychain:my-vpn-pass
+    location: <the region id your hook knows>
+  other-region: {like: home-region, location: <another region id>}
+```
+
+```yaml
+# glove-session.yml
+  vpn: {use: default}
+```
+
+- `default:` names the entry `use: default` picks (an entry named `default`
+  wins over it). `like: <name>` lays an entry over another, as in llm.
+- A path in a library entry (`register_hook`) is relative to the library's
+  directory: the session sees `profiles:hooks/register.sh`, which a session
+  may also write itself. The hook must resolve inside `~/.glove/profiles/`
+  (a symlink out is refused) and outside the session directory, and glove
+  refuses it, or a directory on the way, when another user can write it: it
+  runs on this machine at every `glove up`.
+- Every entry is checked, chosen or not: an unknown setting, or a secret that
+  is not a reference, is an error. The library itself is refused when another
+  user can write it.
+- `glove new` lists the library's VPNs in its network menu and writes
+  `vpn: {use: <name>}` in place of the template's egress block (its settings
+  go: the entry holds them); the library's default is written `use: default`,
+  so the session follows a later change of the default.
 
 ## Verify
 

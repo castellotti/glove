@@ -4,7 +4,7 @@
 #   bash tests/integration/test_session_dir.sh            # Docker
 #   RT=podman bash tests/integration/test_session_dir.sh  # Podman
 #
-#  1. `glove new minimal <tmp>/g1`, fill the llm <set-me>s → the stub, `glove check`
+#  1. `glove new <tmp>/g1 -t minimal`, fill the llm <set-me>s → the stub, `glove check`
 #  2. glove's launch path (tests/integration/llm_live.py --isolation): sidecars up,
 #     `model: auto` resolved, Pi answers, and inside the harness container nothing
 #     of the session dir but work/ and .glove/home is visible (`ls /work/..`,
@@ -27,8 +27,8 @@ pass=0; fail=0
 ok() { if eval "$2"; then echo "  PASS $1"; pass=$((pass+1)); else echo "  FAIL $1"; fail=$((fail+1)); fi; }
 
 echo "== runtime: $RT"
-echo "== glove new minimal $G1"
-glove new minimal "$G1"
+echo "== glove new $G1 -t minimal"
+glove new "$G1" -t minimal --yes
 sed -i.bak -e 's/provider: <set-me> .*/provider: llama.cpp/' -e 's/location: <set-me> .*/location: host/' \
   -e "s/endpoint: <set-me> .*/endpoint: \"127.0.0.1:$PORT\"/" -e "s/^runtime: .*/runtime: $RT/" "$G1/glove-session.yml" && rm "$G1/glove-session.yml.bak"
 SID="$(cat "$G1/.glove/id")"

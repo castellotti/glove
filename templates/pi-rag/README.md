@@ -9,7 +9,7 @@ your model, and shell commands have no network at all. Embeddings run
 in-process from a model on disk.
 
 ```sh
-glove new pi-rag ~/work/papers && cd ~/work/papers
+glove new ~/work/papers -t pi-rag && cd ~/work/papers
 $EDITOR glove-session.yml        # llm settings + rag.models_dir (every <set-me>)
 glove rag fetch-model            # once: downloads the embedding model into models_dir (needs internet)
 glove keychain set <service>     # if you referenced keychain:<service>

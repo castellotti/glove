@@ -30,6 +30,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -364,9 +365,9 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def materialize(spec: str, dest: Path) -> tuple[SessionDir, str]:
-    """``glove new``: copy the template's session file (and its ``local/``),
-    create ``work/`` and ``.glove/`` (with a fresh id). Returns (session dir, id)."""
+def materialize(spec: str, dest: Path, edit: Callable[[str], str] | None = None) -> tuple[SessionDir, str]:
+    """``glove new``: copy the template's session file (``edit``ed: its text in, the file's out, before
+    anything is written), its ``local/``, create ``work/`` and ``.glove/`` (a fresh id). Returns (dir, id)."""
     with _template_file(spec) as (f, source, tdir):
         text = f.read_text()
         local = _template_local(tdir, spec)
@@ -382,8 +383,9 @@ def materialize(spec: str, dest: Path) -> tuple[SessionDir, str]:
             raise SessionError(f"{sd.file} already exists; this directory is already a session")
         if sd.state.exists():
             raise SessionError(f"{sd.state} already exists; remove it or pick another directory")
+        out = edit(text) if edit else text
         dest.mkdir(parents=True, exist_ok=True)
-        sd.file.write_text(text)
+        sd.file.write_text(out)
         if local:
             (dest / "local").mkdir(mode=0o700, exist_ok=True)
         for entry in local:  # parents first; never over a file already there

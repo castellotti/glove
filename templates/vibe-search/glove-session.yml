@@ -33,6 +33,7 @@ extensions:
     # register_user: keychain:<set-me>
     # register_pass: keychain:<set-me>
     # location: <set-me>       # where the hook picks its server (it gets VPN_LOCATION), e.g. a region id
+  # Or a VPN named in ~/.glove/profiles/vpn.yml (extensions/vpn/README.md): `vpn: {use: default}`
   # tor: {}                    # replace `vpn:` with this for Tor
   # direct: {}                 # or this: no tunnel, no anonymity
   search: {}                   # SearXNG behind the egress (extensions/search/README.md)

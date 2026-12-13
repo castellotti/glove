@@ -66,7 +66,9 @@ COMMANDS = {
     "SESSION_FILE": "str",
     "SessionError": "class(ConfigError)",
     "SubnetTaken": "class(Exception)",
+    "TEMPLATES_DIR": "PosixPath",
     "VERSION": "str",
+    "adapter_call": "(profile: 'HarnessProfile', name: 'str', *args, default=None, **kw)",
     "autodetect_provider": "() -> 'str'",
     "build_session_plan": "(cfg: 'Config', *, home_dir: 'str', cwd: 'str | None' = None, uid: 'int | None' = None, "
                           "gid: 'int | None' = None, resume: 'bool' = False, session_id: 'str | None' = None, "
@@ -100,8 +102,10 @@ COMMANDS = {
               "secrets: 'dict[str, str]', prepare: 'Callable[[], None] | None' = None) -> 'None'",
     "load_registry": "() -> 'list[SessionEntry]'",
     "load_session_file": "(sd: 'SessionDir') -> 'dict[str, Any]'",
+    "load_user_config": "() -> 'UserConfig'",
     "mark_downloads": "(sd: 'SessionDir') -> 'quarantine.Marked | None'",
-    "materialize_session": "(spec: 'str', dest: 'Path') -> 'tuple[SessionDir, str]'",
+    "materialize_session": "(spec: 'str', dest: 'Path', edit: 'Callable[[str], str] | None' = None) "
+                           "-> 'tuple[SessionDir, str]'",
     "materialize_plan": "(sd: 'SessionDir', sid: 'str', cfg, *, resume: 'bool' = False, session: 'str | None' = None, "
                         "home: 'bool' = True, overrides: 'frozenset[str]' = frozenset(), launch: 'bool' = False)",
     "now": "() -> 'str'",
@@ -144,7 +148,7 @@ HARNESS = {
                       "mcp, skills, skill_links, sections, model, tool_policy, wrapped, write_roots, harness_hosts, "
                       "working_dir)",
     "HarnessModel": "dataclass(base_url, api, model, api_key_env, api_key_kind, api_key_injected, vision, "
-                    "context_window, max_tokens, reasoning, extra_models)",
+                    "context_window, max_tokens, reasoning, reasoning_levels, extra_models)",
     "HarnessSection": "dataclass(extension, assets, data)",
     "argv_lines": "(argv: 'list[str]') -> 'str'",
     "staged_name": "(ext: 'str', src: 'Path') -> 'str'",

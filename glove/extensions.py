@@ -351,13 +351,13 @@ def _coerce_setting(ext: str, key: str, spec: dict, value: Any) -> Any:
     raise ExtensionError(f"{where}: unsupported type {t!r}")  # pragma: no cover
 
 
-def own_settings(m: Manifest, given: Any) -> Any:
+def own_settings(m: Manifest, given: Any, harness: str = "") -> Any:
     """`given` as the extension's `settings` hook rewrites it, before core reads any of it (llm:
     `use:` lays a `models:` entry over the rest); unchanged without one, or when not a mapping."""
     if not isinstance(given, dict) or (fn := m.settings_hook) is None:
         return given
     try:
-        out = fn(HookContext(name=m.name, assets=m.path), copy.deepcopy(given))
+        out = fn(HookContext(name=m.name, harness=harness, assets=m.path), copy.deepcopy(given))
     except ExtensionError:
         raise
     except ValueError as e:
@@ -365,11 +365,11 @@ def own_settings(m: Manifest, given: Any) -> Any:
     return validate_result("settings", m.name, out)
 
 
-def validate_settings(m: Manifest, given: dict[str, Any] | None) -> dict[str, Any]:
+def validate_settings(m: Manifest, given: dict[str, Any] | None, harness: str = "") -> dict[str, Any]:
     """The extension's settings with defaults applied; unknown keys are an error."""
     if given is not None and not isinstance(given, dict):
         raise ExtensionError(f"extension {m.name!r}: settings must be a mapping (use `{m.name}: {{}}` for none)")
-    given = dict(own_settings(m, given or {}))
+    given = dict(own_settings(m, given or {}, harness))
     if m.free_form:  # no key checked (`_merge_native` drops a null)
         return given
     schema = m.settings_schema
@@ -837,7 +837,7 @@ def select(
             raise ExtensionError(f"unknown extension {name!r}; known: {', '.join(sorted(manifests)) or '(none)'}")
         if not m.selectable:
             raise ExtensionError(f"extension {name!r} is a library extension and cannot be selected directly")
-        chosen[name] = Active(m, validate_settings(m, given))
+        chosen[name] = Active(m, validate_settings(m, given, harness))
 
     def ctx_of(a: Active, slots: dict[str, Active]) -> dict[str, Any]:
         return {**when_context(a.settings, harness),

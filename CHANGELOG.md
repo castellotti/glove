@@ -6,6 +6,44 @@ All notable changes to glove are documented here.
 
 ### Added
 
+- **`glove new` asks.** `glove new [DIR] [-t TEMPLATE] [--use NAME] [--yes]`
+  (DIR default `.`): arrow-key menus for the template, the model, the network
+  (none, tor, direct, or the template's own egress), web search, the browser
+  and noVNC. Every default is the template's own choice. The model menu lists
+  the template's `models:` and the `~/.glove/profiles/llm.yml` entries that fit
+  and writes only `use: <name>`. `-t` matches a unique part of a name; private
+  templates come from `template_paths` in `~/.glove/config.yml` (a
+  `glove-template-` prefix is dropped; a private one shadows a bundled one).
+  The template's text is edited line by line, so its comments stay. Without a
+  terminal it refuses (naming the questions) unless `--yes`. New dependencies:
+  `questionary` (menus) and `ruamel.yaml` (finding a key's lines).
+- **`glove new` asks for the context window and the thinking level** of the
+  chosen model: its maximum or less (a smaller one writes a variant, `like:`
+  the entry, with `max_tokens` at most a quarter of the window and Pi's
+  `compaction.reserveTokens` scaled to it), and the levels both the model and
+  the harness accept (default: the level set, else the harness's own start).
+- **llm `capabilities.reasoning_levels`** (e.g. `[xhigh, high, low]`, from
+  none, minimal, low, medium, high, xhigh, max): the reasoning efforts the
+  model accepts. Pi's `thinkingLevelMap` offers only those (`off` sends `none`);
+  without it, Pi's map is as before. Pi starts at `low`, or the next level the
+  model has. `HarnessModel` gains `reasoning_levels`.
+- **llm entries: `like: <name>`.** An entry laid over another (one without its
+  own `like`), so a variant names its base instead of copying it.
+- **Named VPNs: `vpn: {use: <name>, vpns: {…}}`.** As llm's `use:`: an entry
+  from the session's `vpns:` or from `~/.glove/profiles/vpn.yml` is laid over
+  the other `vpn` settings. A library's `register_hook` is relative to
+  `~/.glove/profiles/` (`profiles:<path>`, which a session may also write); it
+  must resolve inside it and be writable by you only. `glove new` offers the
+  library's VPNs by name in its network menu.
+- **Libraries: `default: <name>`.** `~/.glove/profiles/llm.yml` and `vpn.yml`
+  may name a default entry, which `use: default` picks.
+- **`profiles` library extension**: the `use:`/`default:`/`like:` mechanism
+  shared by llm and vpn (renders nothing; active only with a `use:`).
+- **llm entries: `harnesses: {<harness>: {…}}`.** The session's harness's block
+  is laid over the entry's `harness`; the others are dropped, so one library
+  entry serves Pi and Vibe sessions without Pi settings reaching Vibe's
+  `config.toml`. The `settings` hook's context now carries `harness`.
+
 - **Named LLM targets: `llm: {use: <name>, models: {<name>: …}}`.** Each
   entry holds any `llm` settings; the chosen one is laid over the rest
   (mappings such as `harness` merge, other values are replaced, a `null`
@@ -96,6 +134,11 @@ All notable changes to glove are documented here.
   tool call at thinking level `low`, `chat/completions` a 403).
 
 ### Changed
+
+- **`glove new TEMPLATE DIR` is deprecated** (it still copies the template, no
+  questions, with a note): use `glove new DIR -t TEMPLATE`. `glove new NAME`
+  alone, where NAME is a template and not a directory, is refused with that
+  hint. `glove new --diff [DIR]` takes the directory only.
 
 - **Breaking: the top-level `harness_config` is gone** (refused, with where
   each part moved). Migrate by hand:

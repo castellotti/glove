@@ -16,6 +16,8 @@ dependencies = [
     "rich>=13.0",
     "tomli-w>=1.0",
     "packaging>=22",
+    "questionary>=2.1.1",
+    "ruamel-yaml>=0.19.1",
 ]
 
 [dependency-groups]
