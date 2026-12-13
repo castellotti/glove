@@ -74,7 +74,9 @@ picks one with `use:` (edit it to switch):
   `~/.glove/profiles/llm.yml` (`$GLOVE_HOME/profiles/llm.yml`), under the same
   `models:` key, so an entry block copies between the two unchanged. A
   session's entry **replaces** a library entry of the same name whole (no
-  merge between the two); give a variant its own name instead.
+  merge between the two); give a variant its own name instead. The library may
+  also say `default: <name>`: then `use: default` picks that entry (unless an
+  entry is named `default`), and a template can ship `use: default`.
 - **A variant: `like:`.** An entry may name another (`like: big`, one without
   its own `like`, in the session or the library) and is laid over it, as the
   chosen entry is laid over the rest: `big-128k: {like: big, capabilities:

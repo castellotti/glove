@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
-from glove.api import foreign_writer, glove_home
+from glove.api import foreign_writer, glove_home, is_secret_ref
 from glove.api.commands import PLACEHOLDER, adapter_call, discover, get_profile
 
 NETWORKS = ("none", "vpn", "tor", "direct")  # the egress choices (an egress needing settings: only the template's)
@@ -128,6 +129,16 @@ def insert_key(text: str, path: tuple[str, ...], entry: str, before: str | None 
     return "".join([*lines[:at], " " * col + entry + "\n", *lines[at:]])
 
 
+def replace_key(text: str, path: tuple[str, ...], key: str, entry: str) -> str:
+    """`entry` (one line, no indent) in place of `key` and its block."""
+    if _is_flow(text, m := _map(_load(text), path)):
+        (k, v), = yaml.safe_load(entry).items()
+        return _edit_flow(text, m, lambda d: {(k if x == key else x): (v if x == key else d[x]) for x in d})
+    line, col = m.lc.key(key)
+    lines = text.splitlines(keepends=True)
+    return "".join([*lines[:line], " " * col + entry + "\n", *lines[_block_end(lines, line, col):]])
+
+
 def set_key(text: str, path: tuple[str, ...], key: str, value: str) -> str:
     """A one-line `key: value` in place of the key's line (its comment goes: it described the old value)."""
     if _is_flow(text, m := _map(_load(text), path)):
@@ -143,18 +154,58 @@ def _next_key(m: CommentedMap, key: str) -> str | None:
     return keys[keys.index(key) + 1] if keys.index(key) + 1 < len(keys) else None
 
 
-def library() -> dict[str, dict]:
-    """`~/.glove/profiles/llm.yml`'s entries; none when it is missing, broken or writable by others (llm
-    would refuse it: `glove check` says why)."""
-    path = glove_home() / "profiles" / "llm.yml"
+# ext → (its library file, the key of its entries, what an entry may set besides its settings)
+LIBRARIES = {"llm": ("llm.yml", "models", {"like", "harnesses"}), "vpn": ("vpn.yml", "vpns", {"like"})}
+
+
+def _private(path: Path) -> bool:
+    """Writable by you only: the file, its directory, and where a symlink leads (as the `profiles` library)."""
+    real = path.resolve()
+    return not any(p.exists() and foreign_writer(p.stat(), ancestor=p not in (path, real))
+                   for p in (path.parent, path, real, *real.parents))
+
+
+def _read(ext: str) -> tuple[str | None, dict[str, dict]]:
+    """(its `default:`, its entries) from `~/.glove/profiles/<file>`; nothing where the extension would
+    refuse the library (missing, broken, writable by others, an unknown key, a secret not by reference:
+    `glove check` says why), so the menus offer no entry `glove up` refuses."""
+    file, key, extra = LIBRARIES[ext]
+    path = glove_home() / "profiles" / file
     try:
-        if not path.is_file() or any(foreign_writer(p.stat()) for p in (path.parent, path)):
-            return {}
+        if not path.is_file() or not _private(path):
+            return None, {}
         doc = yaml.safe_load(path.read_text())
     except (OSError, yaml.YAMLError):
-        return {}
-    models = doc.get("models") if isinstance(doc, dict) else None
-    return {str(n): e for n, e in models.items() if isinstance(e, dict)} if isinstance(models, dict) else {}
+        return None, {}
+    schema = discover()[ext].settings_schema
+    keys = set(schema) - {"use", key} | extra
+    secrets = {k for k, spec in schema.items() if isinstance(spec, dict) and spec.get("type") == "secret"}
+    got = doc.get(key) if isinstance(doc, dict) else None
+    if not isinstance(got, dict) or set(doc) - {key, "default"} or not all(
+            isinstance(e, dict) and not set(e) - keys and all(
+                not isinstance(e[k], str) or is_secret_ref(e[k]) for k in secrets & set(e)) for e in got.values()):
+        return None, {}
+    entries = {str(n): e for n, e in got.items()}
+    default = doc.get("default")
+    if default is not None and (isinstance(default, bool) or str(default) not in entries):
+        return None, {}
+    return (None if default is None else str(default)), entries
+
+
+def library() -> dict[str, dict]:
+    """The model library's entries (`~/.glove/profiles/llm.yml`)."""
+    return _read("llm")[1]
+
+
+def vpn_library() -> tuple[str | None, dict[str, dict]]:
+    """(its `default:`, its entries) from `~/.glove/profiles/vpn.yml`."""
+    return _read("vpn")
+
+
+def _value(name: str, default: str | None, entries: dict, chosen: Any) -> str:
+    """What picking a library entry writes: `default` for the library's default (the session follows
+    it), unless the template names it (or an entry is named `default`)."""
+    return "default" if name == default and name != chosen and "default" not in entries else name
 
 
 # --- the model ----------------------------------------------------------------------------
@@ -179,15 +230,17 @@ def _own(llm: dict) -> dict[str, dict]:
     return {str(n): e for n, e in (llm.get("models") or {}).items() if isinstance(e, dict)}
 
 
-def model_question(llm: dict, lib: dict[str, dict]) -> Question | None:
+def model_question(llm: dict, lib: dict[str, dict], default: str | None = None) -> Question | None:
     """The template's own `models:`, then the library's entries that fit (one setting its own
-    `provider` only where the template's is unset or the same), then the template's flat block."""
+    `provider` only where the template's is unset or the same), then the template's flat block.
+    The library's `default` is offered as `default` (`_value`)."""
     own = _own(llm)
     pool = {**lib, **own}
     fixed = llm.get("provider") if llm.get("provider") != PLACEHOLDER else None
     seen = {n: resolved(pool, n) for n in pool}
     choices = [(_title(n, seen[n], "template"), n) for n in own]
-    choices += [(_title(n, seen[n], "library"), n) for n in lib
+    choices += [(_title(n, seen[n], "library, default" if n == default else "library"),
+                 _value(n, default, pool, llm.get("use"))) for n in lib
                 if n not in own and (fixed is None or seen[n].get("provider", fixed) == fixed)]
     if not choices:
         return None
@@ -317,15 +370,31 @@ def _required(m) -> bool:
     return any(isinstance(s, dict) and s.get("required") for s in m.settings_schema.values())
 
 
-def network_question(exts: dict, manifests: dict) -> Question | None:
-    """none, and each egress in NETWORKS that runs without settings, or that the template configures.
-    None for a template whose egress is another (corporate: its gate is the point of it)."""
+def network_question(exts: dict, manifests: dict, vpns: tuple[str | None, dict[str, dict]] = (None, {})
+                     ) -> Question | None:
+    """none, and each egress in NETWORKS that runs without settings, or that the template configures;
+    for vpn, also each in the VPN library (`("vpn", name)`: `vpn: {use: name}`). None for a template
+    whose egress is another (corporate: its gate is the point of it)."""
     current = (_egress(exts, manifests) or ["none"])[0]
     if current not in NETWORKS:
         return None
-    options = [n for n in NETWORKS if n in ("none", current) or (n in manifests and not _required(manifests[n]))]
+    default, lib = vpns
+    value: Any = current
     titles = {"none": "none (offline)", current: f"{current} (as in the template)"}
-    return Question("network", "Network", tuple((titles.get(n, n), n) for n in options), current)
+    use = exts["vpn"].get("use") if current == "vpn" and isinstance(exts.get("vpn"), dict) else None
+    real = default if use == "default" and use not in lib else use  # the entry the template picks
+    if isinstance(use, str) and real in lib:
+        value = ("vpn", use)
+        titles[value] = f"vpn: {real} ({'library default, ' if real != use else ''}as in the template)"
+    named = [(f"vpn: {e} (library{', default' if e == default else ''})", ("vpn", _value(e, default, lib, use)))
+             for e in lib if "vpn" in manifests and not (value != current and e == real)]
+    choices: list[tuple[str, Any]] = []
+    for n in NETWORKS:
+        if n == "vpn":
+            choices += [(titles[value], value)] * (current == "vpn") + named
+        elif n in ("none", current) or (n in manifests and not _required(manifests[n])):
+            choices.append((titles.get(n, n), n))
+    return Question("network", "Network", tuple(choices), value)
 
 
 def _when(when: Any, settings: Any, m) -> bool:
@@ -347,13 +416,21 @@ def needs_egress(m, settings: Any) -> bool:
     return False
 
 
-def apply_network(text: str, exts: dict, choice: str, manifests: dict) -> str:
-    """Swap the egress in place (after `llm` when there was none); none also drops what needs one."""
+def apply_network(text: str, exts: dict, choice: Any, manifests: dict) -> str:
+    """Swap the egress in place (after `llm` when there was none); none also drops what needs one.
+    `("vpn", name)`: `vpn: {use: name}`, the VPN's settings left to the library."""
     path = ("extensions",)
     current = _egress(exts, manifests)
-    if choice != "none":
-        at = current[0] if current else _next_key(_map(_load(text), path), "llm") if "llm" in exts else None
-        text = insert_key(text, path, f"{choice}: {{}}", at)
+    if choice == "none":
+        entry = None
+    elif isinstance(choice, tuple):
+        entry = "vpn: " + yaml.safe_dump({"use": choice[1]}, default_flow_style=True).strip()
+    else:
+        entry = f"{choice}: {{}}"
+    if entry and current:
+        text = replace_key(text, path, current.pop(0), entry)
+    elif entry:
+        text = insert_key(text, path, entry, _next_key(_map(_load(text), path), "llm") if "llm" in exts else None)
     for n in current:
         text = delete_key(text, path, n)
     if choice == "none":
@@ -465,16 +542,20 @@ def run(text: str, ask: Ask, use: str | None = None) -> tuple[str, list[tuple[st
         return value
 
     llm = exts.get("llm")
-    q = model_question(llm, lib := library()) if isinstance(llm, CommentedMap) else None
+    lib_default, lib = _read("llm")
+    q = model_question(llm, lib, lib_default) if isinstance(llm, CommentedMap) else None
     if q is None and use is not None:
         raise WizardError("--use: this template's llm block has no named targets, and the library has none that fit")
+    if q is not None and use == "default" and lib_default and use not in [v for _, v in q.choices]:
+        use = lib_default  # the template names the library's default itself: that name stays
     if q is not None and (name := answer(q, use)) != KEEP:
         pool = {**lib, **_own(llm)}
+        real = lib_default if name == "default" and name not in pool else name  # what `default` picks
         if name != llm.get("use"):
-            text = apply_model(text, llm, name, resolved(pool, name))
-        text = _size_and_level(text, answer, name, pool, str(doc.get("harness") or ""))
+            text = apply_model(text, llm, name, resolved(pool, real))
+        text = _size_and_level(text, answer, real, pool, str(doc.get("harness") or ""))
 
-    q = network_question(exts, manifests)
+    q = network_question(exts, manifests, vpn_library())
     if q is not None and (net := answer(q)) != q.default:
         text = apply_network(text, exts, net, manifests)
     exts = _load(text)["extensions"]

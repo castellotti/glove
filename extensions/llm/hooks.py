@@ -41,7 +41,6 @@ not contact it either.
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 from pathlib import Path
@@ -50,7 +49,8 @@ from urllib.parse import quote, urlsplit
 
 import yaml
 
-from glove.api import HookContext, foreign_writer, glove_home, hook, is_secret_ref, scoped
+from extensions.profiles.profiles import choose, entry_check, overlay
+from glove.api import HookContext, hook, scoped
 
 PROVIDERS = Path(__file__).parent / "providers"
 CATALOG_KEYS = frozenset({
@@ -73,11 +73,6 @@ API_PATHS = {
     "mistral-conversations": [("POST", "/chat/completions"), ("POST", "/conversations")],
 }
 AUTH_PORT = 8080  # llm-auth's listener, and the harness's `llm` port for a cloud provider
-# What a `models:` entry may set: any setting but the choice itself, `harnesses` (harness name →
-# that harness's `harness` settings: a library entry serves every harness), and `like` (another
-# entry it is laid over: a variant names its base instead of copying it)
-ENTRY_KEYS = frozenset(yaml.safe_load((Path(__file__).parent / "extension.yml").read_text())["settings"]) - {
-    "use", "models"} | {"harnesses", "like"}
 
 
 class LlmError(ValueError):
@@ -249,81 +244,32 @@ def _capabilities(settings: dict[str, Any], cat: dict[str, Any]) -> dict[str, An
 # --- several targets: `use:` / `models:` -----------------------------------------
 
 
-def _overlay(base: dict[str, Any], top: dict[str, Any]) -> dict[str, Any]:
-    """`top` over `base`: mappings merge, a null removes the key, anything else replaces."""
-    out = dict(base)
-    for k, v in top.items():
-        if v is None:
-            out.pop(k, None)
-        elif isinstance(v, dict):  # a null inside removes, even with nothing to merge with
-            out[k] = _overlay(out[k] if isinstance(out.get(k), dict) else {}, v)
-        else:
-            out[k] = copy.deepcopy(v)
-    return out
-
-
-def _library() -> tuple[Path, dict[str, Any]]:
-    """`~/.glove/profiles/llm.yml`'s `models:`. It decides where a key goes: only you may change it."""
-    path = glove_home() / "profiles" / "llm.yml"
-    try:
-        for p in (path.parent, path):
-            if p.exists() and (why := foreign_writer(p.stat())):
-                raise LlmError(f"{p}: {why}; refusing to read it")
-        doc = (yaml.safe_load(path.read_text()) if path.is_file() else None) or {}
-    except (OSError, yaml.YAMLError) as e:
-        raise LlmError(f"{path}: {e}") from e
-    if not isinstance(doc, dict) or set(doc) - {"models"} or not isinstance(lib := doc.get("models") or {}, dict):
-        raise LlmError(f"{path}: must be a mapping with one key, `models:` (name → settings)")
-    return path, {str(n): e for n, e in lib.items()}  # a YAML name like `2024` reads as a number
+# What a `models:` entry may set: any setting but the choice itself, `harnesses` (harness name →
+# that harness's `harness` settings: a library entry serves every harness), and `like` (another
+# entry it is laid over: a variant names its base instead of copying it)
+_check_settings = entry_check(Path(__file__).parent / "extension.yml", "models", LlmError, frozenset({"harnesses"}))
 
 
 def _check_entries(where: str, entries: dict[str, Any]) -> None:
-    """Every entry, chosen or not: a mapping of known settings, a key only by reference (core
-    checks the chosen one's values as a flat `llm:` block)."""
+    """`_check_settings`, and `harnesses` maps a harness name to its settings."""
+    _check_settings(where, entries)
     for n, entry in entries.items():
-        if not isinstance(entry, dict):
-            raise LlmError(f"{where}.{n} must be a mapping of settings")
-        if bad := sorted(set(entry) - ENTRY_KEYS):
-            raise LlmError(f"{where}.{n}: unknown setting(s) {bad} (known: {sorted(ENTRY_KEYS)})")
         per = entry.get("harnesses")
         if per is not None and not (isinstance(per, dict) and all(isinstance(v, dict) for v in per.values())):
             raise LlmError(f"{where}.{n}.harnesses must map a harness name to its settings")
-        if isinstance(key := entry.get("api_key"), str) and not is_secret_ref(key):
-            raise LlmError(f"{where}.{n}.api_key is a secret: use a reference (keychain:<service> | env:<VAR>)")
 
 
 @hook
 def settings(ctx: HookContext, given: dict[str, Any]) -> dict[str, Any]:
-    """`use:` names a target in `models:`, else in the library (`_library`); it is laid over the
-    other settings (`_overlay`). `models` goes, `use` stays (doctor names it). Without `use:` the
-    settings pass as given and the library is not read (a typo there breaks only its users)."""
-    mine = {} if given.get("models") is None else given["models"]
-    if not isinstance(mine, dict):
-        raise LlmError("llm.models must be a mapping (name → settings)")
-    mine = {str(n): e for n, e in mine.items()}
-    rest, use = {k: v for k, v in given.items() if k != "models"}, given.get("use")
-    if use is None:
-        if mine:
-            raise LlmError(f"llm.models is set but llm.use is not: pick one of {sorted(mine)}")
-        return rest
-    if isinstance(use, bool) or not isinstance(use, str | int):
-        raise LlmError(f"llm.use must be a name from llm.models, got {use!r}")
-    path, lib = _library()
-    _check_entries("llm.models", mine)
-    _check_entries(f"{path}: models", lib)
-    pool = {**lib, **mine}
-    if (entry := pool.get(name := str(use))) is None:  # a session entry replaces the library's whole
-        raise LlmError(f"llm.use: {name!r} is not in models (session: {sorted(mine)}; {path}: {sorted(lib)})")
-    entry = dict(entry)
-    if (like := entry.pop("like", None)) is not None:
-        base = pool.get(str(like))
-        if base is None or str(like) == name or "like" in base:
-            where = "llm.models" if name in mine else f"{path}: models"
-            raise LlmError(f"{where}.{name}.like: {like!r} must name another entry, one without `like`")
-        entry = _overlay(base, entry)
-    if (own := (entry.pop("harnesses", None) or {}).get(ctx.harness)) is not None:  # this harness's only
-        entry["harness"] = _overlay(entry.get("harness") or {}, own)
-    return _overlay({**rest, "use": name}, entry)
+    """`use:` names a target in `models:`, else in `~/.glove/profiles/llm.yml` (or `default`, its
+    `default:`), laid over the other settings (the `profiles` library). `models` goes, `use` stays
+    (doctor names it); the session harness's `harnesses` block is laid over the entry's `harness`."""
+    def shape(entry: dict[str, Any]) -> dict[str, Any]:
+        if (own := (entry.pop("harnesses", None) or {}).get(ctx.harness)) is not None:  # this harness's only
+            entry["harness"] = overlay(entry.get("harness") or {}, own)
+        return entry
+
+    return choose(given, ext="llm", key="models", file="llm.yml", check=_check_entries, error=LlmError, shape=shape)
 
 
 @hook

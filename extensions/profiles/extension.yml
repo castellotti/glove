@@ -1,0 +1,6 @@
+api: 2
+name: profiles
+summary: "Library: named entries in ~/.glove/profiles/<file>.yml that a session picks with `use:` (llm, vpn)."
+# Renders nothing: llm and vpn import `choose` into their `settings` hook.
+auto: true
+selectable: false

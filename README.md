@@ -94,9 +94,12 @@ or file, or a git URL.
   accept; default the level set now, else the one the harness starts at (Pi:
   `low`), so taking it writes nothing. It goes in the session's
   `llm.harness`, or in a variant when the entry fixes its own.
-- **The network**: none, `tor`, `direct`, or the egress the template
-  configures (`vpn`, which needs its settings). None also drops what needs an
-  egress (search, webfetch, a sidecar browser, github).
+- **The network**: none, `tor`, `direct`, the egress the template
+  configures, or a VPN by name from `~/.glove/profiles/vpn.yml`
+  ([extensions/vpn/README.md](extensions/vpn/README.md) "Named VPNs"), which
+  writes only `vpn: {use: <name>}`. A library's `default:` entry, in either
+  menu, is written `use: default`. None also drops what needs an egress
+  (search, webfetch, a sidecar browser, github).
 - `--use NAME` answers the model question; `--yes` takes every default, no
   questions. Without a terminal, and without `--yes`, it refuses and names the
   questions rather than waiting.
@@ -230,7 +233,8 @@ projects/web}]}}`. See [extensions/toolchains/README.md](extensions/toolchains/R
 Several LLM targets in one session: see
 [extensions/llm/README.md "Several models"](extensions/llm/README.md#several-models-use-and-models).
 Targets shared by several sessions live in `~/.glove/profiles/llm.yml`
-(`$GLOVE_HOME/profiles/llm.yml`).
+(`$GLOVE_HOME/profiles/llm.yml`), and VPNs in `~/.glove/profiles/vpn.yml`
+([extensions/vpn/README.md "Named VPNs"](extensions/vpn/README.md#named-vpns-use-and-vpns)).
 
 Each session gets a /24 from `subnet_pool` in `~/.glove/config.yml` (default
 `172.31.0.0/16`), recorded in the registry, and each of its networks a /28 of

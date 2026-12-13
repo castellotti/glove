@@ -248,3 +248,9 @@ def test_a_bad_like_in_the_library_names_the_library(home):
     path = _library(home, lan=LAN, v={"like": "v"})
     with pytest.raises(ExtensionError, match=f"{path}: models.v.like"):
         _eff({**SHARED, "use": "v"})
+
+
+def test_use_default_is_the_librarys_default(home):
+    _library(home, "default: lan\nmodels:\n  lan: {endpoint: 'lan.test:8080'}\n  other: {endpoint: 'o:1'}\n")
+    got = _eff({**BASE, "use": "default"})
+    assert got["use"] == "lan" and got["endpoint"] == "lan.test:8080"

@@ -29,6 +29,16 @@ All notable changes to glove are documented here.
   model has. `HarnessModel` gains `reasoning_levels`.
 - **llm entries: `like: <name>`.** An entry laid over another (one without its
   own `like`), so a variant names its base instead of copying it.
+- **Named VPNs: `vpn: {use: <name>, vpns: {…}}`.** As llm's `use:`: an entry
+  from the session's `vpns:` or from `~/.glove/profiles/vpn.yml` is laid over
+  the other `vpn` settings. A library's `register_hook` is relative to
+  `~/.glove/profiles/` (`profiles:<path>`, which a session may also write); it
+  must resolve inside it and be writable by you only. `glove new` offers the
+  library's VPNs by name in its network menu.
+- **Libraries: `default: <name>`.** `~/.glove/profiles/llm.yml` and `vpn.yml`
+  may name a default entry, which `use: default` picks.
+- **`profiles` library extension**: the `use:`/`default:`/`like:` mechanism
+  shared by llm and vpn (renders nothing; active only with a `use:`).
 - **llm entries: `harnesses: {<harness>: {…}}`.** The session's harness's block
   is laid over the entry's `harness`; the others are dropped, so one library
   entry serves Pi and Vibe sessions without Pi settings reaching Vibe's

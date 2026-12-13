@@ -147,6 +147,31 @@ def test_use_must_be_offered(home):
     assert "    use: small" in out
 
 
+def _default_library(home):
+    (home / "profiles").mkdir(parents=True)
+    (home / "profiles" / "llm.yml").write_text(yaml.safe_dump({"default": "big", "models": LIB}))
+
+
+def test_the_librarys_default_model_is_offered_as_default(home):
+    _default_library(home)
+    q = w.model_question(yaml.safe_load(FLAT)["extensions"]["llm"], LIB, "big")
+    assert dict(q.choices)["big  (big-1, 262K, vision, library, default)"] == "default"
+    out, _ = run(FLAT, model="default")
+    assert "    use: default   # a name from `models:` or ~/.glove/profiles/llm.yml" in out
+
+
+def test_a_template_using_the_default_model_keeps_it(home):
+    _default_library(home)
+    text = SEARCH.replace("use: big ", "use: default")
+    out, asked = run(text)
+    assert out == text and "context" in asked  # its entry (big) is measured, and `use: default` stays
+    out, _ = run(text, context=131072)
+    llm = yaml.safe_load(out)["extensions"]["llm"]
+    assert llm["use"] == "big-128k" and llm["models"]["big-128k"]["like"] == "big"
+    assert w.run(SEARCH, asker()[0], use="default")[0] == SEARCH  # it names the default (big) itself
+    assert "    use: default   #" in w.run(FLAT, asker()[0], use="default")[0]
+
+
 def test_no_targets_and_use_is_an_error(home):
     with pytest.raises(w.WizardError, match="no named targets"):
         w.run(FLAT, asker()[0], use="x")
@@ -195,6 +220,89 @@ def test_an_egress_where_there_was_none_goes_after_llm(home):
     out, asked = run(text, network="direct", search=True, playwright=True, vnc=True)
     assert list(yaml.safe_load(out)["extensions"]) == ["llm", "direct", "search", "playwright", "ocr"]
     assert "  playwright: {mode: novnc}\n" in out and asked == ["network", "search", "playwright", "vnc"]
+
+
+def vpn_library(home, doc):
+    (home / "profiles").mkdir(parents=True, exist_ok=True)
+    (home / "profiles" / "vpn.yml").write_text(yaml.safe_dump(doc, sort_keys=False))
+
+
+VPNS = {"default": "far", "vpns": {"near": {"provider": "custom"}, "far": {"provider": "custom"}}}
+
+
+def test_the_vpn_library_is_offered_by_name(home):
+    vpn_library(home, VPNS)
+    q = w.network_question(yaml.safe_load(SEARCH)["extensions"], w.discover(), w.vpn_library())
+    assert q.choices == (("none (offline)", "none"), ("vpn (as in the template)", "vpn"),
+                         ("vpn: near (library)", ("vpn", "near")), ("vpn: far (library, default)", ("vpn", "default")),
+                         ("tor", "tor"), ("direct", "direct"))
+    q = w.network_question({"tor": {}}, w.discover(), w.vpn_library())  # offered without the template's vpn
+    assert [v for _, v in q.choices] == ["none", ("vpn", "near"), ("vpn", "default"), "tor", "direct"]
+
+
+def test_a_named_vpn_replaces_the_egress_in_place(home):
+    vpn_library(home, VPNS)
+    out, _ = run(SEARCH, network=("vpn", "near"))
+    assert removed(SEARCH, out) == ["  vpn:", "    provider: custom", "    # a comment inside vpn",
+                                    "    register_hook: local/x.sh"]
+    assert added(SEARCH, out) == ["  vpn: {use: near}"]
+    assert out.index("# Egress: one of them") < out.index("  vpn: {use: near}") < out.index("  # tor: {}")
+    tor = SEARCH.replace("  vpn:\n    provider: custom\n    # a comment inside vpn\n    register_hook: local/x.sh\n",
+                         "  tor: {}\n")
+    out, _ = run(tor, network=("vpn", "default"))  # the library's default: the session follows it
+    assert added(tor, out) == ["  vpn: {use: default}"] and removed(tor, out) == ["  tor: {}"]
+
+
+@pytest.mark.parametrize(("use", "title", "other", "wrote"), [
+    ("default", "vpn: far (library default, as in the template)", ("vpn", "near"), "near"),
+    ("near", "vpn: near (as in the template)", ("vpn", "default"), "default"),
+    ("far", "vpn: far (as in the template)", ("vpn", "near"), "near"),  # named: it stays named
+])
+def test_the_templates_named_vpn_is_the_default(home, use, title, other, wrote):
+    vpn_library(home, VPNS)
+    text = f"glove: 3\nharness: pi\nextensions:\n  llm: {{provider: x}}\n  vpn: {{use: {use}}}\n"
+    q = w.network_question(yaml.safe_load(text)["extensions"], w.discover(), w.vpn_library())
+    assert q.default == ("vpn", use) and {v: t for t, v in q.choices}[q.default] == title
+    assert len([t for t, _ in q.choices if t.startswith("vpn")]) == 2  # each library VPN once
+    out, asked = run(text)
+    assert out == text and "network" in asked
+    out, _ = run(text, network=other)
+    assert "  vpn: {use: " + wrote + "}\n" in out
+
+
+def test_a_named_vpn_the_library_lacks_stays_as_in_the_template(home):
+    text = "glove: 3\nharness: pi\nextensions:\n  llm: {provider: x}\n  vpn: {use: default}\n"
+    q = w.network_question(yaml.safe_load(text)["extensions"], w.discover(), w.vpn_library())
+    assert q.default == "vpn" and [v for _, v in q.choices] == ["none", "vpn", "tor", "direct"]
+
+
+def test_a_vpn_library_others_can_write_is_not_offered(home):
+    vpn_library(home, VPNS)
+    (home / "profiles" / "vpn.yml").chmod(0o666)
+    assert w.vpn_library() == (None, {})
+
+
+@pytest.mark.parametrize("doc", [
+    {**VPNS, "other": 1},                                              # a key the library may not have
+    {"default": "gone", "vpns": VPNS["vpns"]},                         # a default naming no entry
+    {"vpns": {"a": {"provder": "custom"}}},                            # an unknown setting
+    {"vpns": {"a": {"provider": "custom", "wireguard_key": "abc"}}},   # a secret not by reference
+    {"vpns": {None: {"provider": "custom"}}},                          # `null:` (once a KeyError)
+])
+def test_a_vpn_library_vpn_would_refuse_offers_nothing(home, doc):
+    vpn_library(home, doc)
+    got = w.vpn_library()
+    assert got == (None, {}) or got == (None, {"None": {"provider": "custom"}})
+
+
+def test_a_library_symlinked_into_a_shared_directory_is_not_offered(home, tmp_path):
+    vpn_library(home, VPNS)
+    shared = tmp_path / "pub"
+    shared.mkdir(mode=0o777)
+    shared.chmod(0o777)
+    (home / "profiles" / "vpn.yml").rename(shared / "vpn.yml")
+    (home / "profiles" / "vpn.yml").symlink_to(shared / "vpn.yml")
+    assert w.vpn_library() == (None, {})
 
 
 # --- search, the browser, VNC ----------------------------------------------------------------------
