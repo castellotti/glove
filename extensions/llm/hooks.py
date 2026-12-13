@@ -59,7 +59,9 @@ CATALOG_KEYS = frozenset({
 })
 HEADER_NAME = re.compile(r"[A-Za-z0-9-]+")
 HEADER_VALUE = re.compile(r"[\x20-\x7e]*")
-CAPABILITY_KEYS = ("vision", "context_window", "max_tokens", "reasoning")
+CAPABILITY_KEYS = ("vision", "context_window", "max_tokens", "reasoning", "reasoning_levels")
+# The reasoning efforts a model may accept (`reasoning_levels`), as the request names them
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 # What a harness sends to its model, per API, under the endpoint's base path
 # (measured on each harness's audited version). The model list and the
@@ -71,10 +73,11 @@ API_PATHS = {
     "mistral-conversations": [("POST", "/chat/completions"), ("POST", "/conversations")],
 }
 AUTH_PORT = 8080  # llm-auth's listener, and the harness's `llm` port for a cloud provider
-# What a `models:` entry may set: any setting but the choice itself, and `harnesses`
-# (harness name → that harness's `harness` settings: a library entry serves every harness)
+# What a `models:` entry may set: any setting but the choice itself, `harnesses` (harness name →
+# that harness's `harness` settings: a library entry serves every harness), and `like` (another
+# entry it is laid over: a variant names its base instead of copying it)
 ENTRY_KEYS = frozenset(yaml.safe_load((Path(__file__).parent / "extension.yml").read_text())["settings"]) - {
-    "use", "models"} | {"harnesses"}
+    "use", "models"} | {"harnesses", "like"}
 
 
 class LlmError(ValueError):
@@ -235,6 +238,11 @@ def _capabilities(settings: dict[str, Any], cat: dict[str, Any]) -> dict[str, An
         if unknown:
             raise LlmError(f"llm.capabilities: unknown keys {sorted(unknown)} (known: {list(CAPABILITY_KEYS)})")
         caps.update(explicit)
+    levels = caps.get("reasoning_levels")
+    if levels is not None and not (isinstance(levels, list) and levels and all(
+            isinstance(e, str) and e in REASONING_EFFORTS for e in levels)):
+        raise LlmError(f"llm.capabilities.reasoning_levels must list some of {list(REASONING_EFFORTS)}, "
+                       f"got {levels!r}")
     return {k: caps.get(k) for k in CAPABILITY_KEYS}
 
 
@@ -303,9 +311,16 @@ def settings(ctx: HookContext, given: dict[str, Any]) -> dict[str, Any]:
     path, lib = _library()
     _check_entries("llm.models", mine)
     _check_entries(f"{path}: models", lib)
-    if (entry := {**lib, **mine}.get(name := str(use))) is None:  # a session entry replaces the library's whole
+    pool = {**lib, **mine}
+    if (entry := pool.get(name := str(use))) is None:  # a session entry replaces the library's whole
         raise LlmError(f"llm.use: {name!r} is not in models (session: {sorted(mine)}; {path}: {sorted(lib)})")
     entry = dict(entry)
+    if (like := entry.pop("like", None)) is not None:
+        base = pool.get(str(like))
+        if base is None or str(like) == name or "like" in base:
+            where = "llm.models" if name in mine else f"{path}: models"
+            raise LlmError(f"{where}.{name}.like: {like!r} must name another entry, one without `like`")
+        entry = _overlay(base, entry)
     if (own := (entry.pop("harnesses", None) or {}).get(ctx.harness)) is not None:  # this harness's only
         entry["harness"] = _overlay(entry.get("harness") or {}, own)
     return _overlay({**rest, "use": name}, entry)

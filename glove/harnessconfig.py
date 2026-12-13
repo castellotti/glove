@@ -58,12 +58,12 @@ class ModelDescriptor:
     context_window: int = 32768
     max_tokens: int = 8192
     reasoning: bool = False
+    reasoning_levels: tuple[str, ...] = ()  # the efforts it accepts (none: the harness's own guess)
     extra_models: tuple[dict, ...] = ()
 
     @classmethod
     def from_exports(cls, ex: dict[str, Any]) -> ModelDescriptor:
-        missing = [k for k in ("base_url", "api", "model") if not ex.get(k)]
-        if missing:
+        if missing := [k for k in ("base_url", "api", "model") if not ex.get(k)]:
             raise ValueError(f"the inference slot exports no {missing}")
         if ex["api"] not in DESCRIPTOR_APIS:
             raise ValueError(f"inference api {ex['api']!r} is not one of {DESCRIPTOR_APIS}")
@@ -71,10 +71,10 @@ class ModelDescriptor:
         return cls(
             base_url=str(ex["base_url"]), api=str(ex["api"]), model=str(ex["model"]),
             api_key_env=LLM_API_KEY_ENV if ex.get("api_key_secret") else None,
-            api_key_kind=str(ex.get("api_key_kind") or "api-key"),
-            api_key_injected=bool(ex.get("api_key_injected")),
+            api_key_kind=str(ex.get("api_key_kind") or "api-key"), api_key_injected=bool(ex.get("api_key_injected")),
             vision=bool(caps.get("vision")), context_window=int(caps.get("context_window") or 32768),
             max_tokens=int(caps.get("max_tokens") or 8192), reasoning=bool(caps.get("reasoning")),
+            reasoning_levels=tuple(caps.get("reasoning_levels") or ()),
             extra_models=tuple(ex.get("extra_models") or ()),
         )
 

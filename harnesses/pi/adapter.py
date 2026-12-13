@@ -180,8 +180,55 @@ def _pi_model(entry: dict[str, Any], model) -> dict[str, Any]:
         "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
     }
     if reasoning:
-        out["thinkingLevelMap"] = {"off": "none", "low": "low", "medium": "medium", "xhigh": "xhigh"}
+        out["thinkingLevelMap"] = _level_map(entry.get("reasoning_levels", model.reasoning_levels))
     return out
+
+
+# Pi's thinking levels, low to high, each with the reasoning effort it sends (`off`: `none`)
+THINKING = {"off": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high",
+            "xhigh": "xhigh", "max": "max"}
+START = "low"  # the level a session starts at, unless set (or the model has no such level)
+
+
+def _efforts(levels) -> tuple[str, ...]:
+    """`reasoning_levels` as a tuple of known efforts (llm checks the setting; anything else is none)."""
+    if not isinstance(levels, list | tuple):
+        return ()
+    return tuple(e for e in levels if isinstance(e, str) and e in THINKING.values())
+
+
+def _level_map(levels) -> dict[str, str | None]:
+    """Pi level → effort: the model's `reasoning_levels` only (null: Pi offers no such level), else a
+    guess (a level left out is sent as named; `xhigh`/`max` only when mapped)."""
+    if not (levels := _efforts(levels)):
+        return {"off": "none", "low": "low", "medium": "medium", "xhigh": "xhigh"}
+    return {lvl: effort if effort in levels else None for lvl, effort in THINKING.items()}
+
+
+def _offered(levels) -> list[str]:
+    m = _level_map(levels)
+    sent = {lvl: m.get(lvl, None if lvl in ("xhigh", "max") else lvl) for lvl in THINKING}  # as Pi reads the map
+    return [lvl for lvl, effort in sent.items() if effort is not None]
+
+
+def _start(levels) -> str:
+    """START, else the next level up the model has, else the next down (as Pi clamps)."""
+    offered = _offered(levels) or [START]
+    order = list(THINKING)
+    up = [lvl for lvl in offered if order.index(lvl) >= order.index(START)]
+    return up[0] if up else offered[-1]
+
+
+def thinking(levels) -> tuple[str, list[str], str]:
+    """(the settings.json key for the level a session starts at, the levels Pi offers a model
+    accepting `levels`, low to high, the level it starts at unless set): what `glove new` asks."""
+    return "defaultThinkingLevel", _offered(levels), _start(levels)
+
+
+def context_settings(context_window: int, max_tokens: int) -> dict:
+    """The settings a model's context size calls for: room for a reply and the summary when
+    compacting, max(max_tokens + 8192, a fifth of the window)."""
+    return {"compaction": {"reserveTokens": max(max_tokens + 8192, context_window // 5)}}
 
 
 def render_home(actx: AdapterContext, home_dir: Path) -> list[Path]:
@@ -215,7 +262,7 @@ def render_home(actx: AdapterContext, home_dir: Path) -> list[Path]:
     settings_json = {
         "defaultProvider": "glove",
         "defaultModel": model_id,
-        "defaultThinkingLevel": "low",
+        "defaultThinkingLevel": _start(model.reasoning_levels),
         "theme": "dark",
         # skip the project's `.pi/` and `.agents/skills` without asking (the
         # empty trust store below holds no saved decision to override it)

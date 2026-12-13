@@ -33,7 +33,9 @@ RANK = 1  # its place in `glove --help` (commands/README.md)
 def _questionary(q: wizard.Question) -> Any:
     import questionary  # only when asking: every other `glove` run skips loading prompt_toolkit
 
-    if all(isinstance(v, bool) for _, v in q.choices):
+    if not q.choices:
+        got = questionary.text(q.prompt, default=str(q.default), validate=q.check or (lambda _: True)).ask()
+    elif all(isinstance(v, bool) for _, v in q.choices):
         got = questionary.confirm(q.prompt, default=q.default).ask()
     else:
         choices = [questionary.Choice(t, value=v) for t, v in q.choices]

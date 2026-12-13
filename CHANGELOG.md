@@ -17,6 +17,18 @@ All notable changes to glove are documented here.
   The template's text is edited line by line, so its comments stay. Without a
   terminal it refuses (naming the questions) unless `--yes`. New dependencies:
   `questionary` (menus) and `ruamel.yaml` (finding a key's lines).
+- **`glove new` asks for the context window and the thinking level** of the
+  chosen model: its maximum or less (a smaller one writes a variant, `like:`
+  the entry, with `max_tokens` at most a quarter of the window and Pi's
+  `compaction.reserveTokens` scaled to it), and the levels both the model and
+  the harness accept (default: the level set, else the harness's own start).
+- **llm `capabilities.reasoning_levels`** (e.g. `[xhigh, high, low]`, from
+  none, minimal, low, medium, high, xhigh, max): the reasoning efforts the
+  model accepts. Pi's `thinkingLevelMap` offers only those (`off` sends `none`);
+  without it, Pi's map is as before. Pi starts at `low`, or the next level the
+  model has. `HarnessModel` gains `reasoning_levels`.
+- **llm entries: `like: <name>`.** An entry laid over another (one without its
+  own `like`), so a variant names its base instead of copying it.
 - **llm entries: `harnesses: {<harness>: {…}}`.** The session's harness's block
   is laid over the entry's `harness`; the others are dropped, so one library
   entry serves Pi and Vibe sessions without Pi settings reaching Vibe's

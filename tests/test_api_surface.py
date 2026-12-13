@@ -68,6 +68,7 @@ COMMANDS = {
     "SubnetTaken": "class(Exception)",
     "TEMPLATES_DIR": "PosixPath",
     "VERSION": "str",
+    "adapter_call": "(profile: 'HarnessProfile', name: 'str', *args, default=None, **kw)",
     "autodetect_provider": "() -> 'str'",
     "build_session_plan": "(cfg: 'Config', *, home_dir: 'str', cwd: 'str | None' = None, uid: 'int | None' = None, "
                           "gid: 'int | None' = None, resume: 'bool' = False, session_id: 'str | None' = None, "
@@ -147,7 +148,7 @@ HARNESS = {
                       "mcp, skills, skill_links, sections, model, tool_policy, wrapped, write_roots, harness_hosts, "
                       "working_dir)",
     "HarnessModel": "dataclass(base_url, api, model, api_key_env, api_key_kind, api_key_injected, vision, "
-                    "context_window, max_tokens, reasoning, extra_models)",
+                    "context_window, max_tokens, reasoning, reasoning_levels, extra_models)",
     "HarnessSection": "dataclass(extension, assets, data)",
     "argv_lines": "(argv: 'list[str]') -> 'str'",
     "staged_name": "(ext: 'str', src: 'Path') -> 'str'",

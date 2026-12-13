@@ -82,6 +82,18 @@ or file, or a git URL.
   `~/.glove/profiles/llm.yml` ([extensions/llm/README.md](extensions/llm/README.md)
   "Several models") that fit, and writes only `use: <name>`: the endpoint and
   key reference stay in the library, so the session file can be shared.
+- **The context window** (a model whose entry sets `context_window`): its
+  maximum (the default), a smaller step, or a number you type. A smaller one
+  writes a variant, `models: {<name>-128k: {like: <name>, capabilities:
+  {context_window: 131072}}}` (with `max_tokens` cut to a quarter of the window
+  when larger), plus the reserve the harness needs for it (Pi:
+  `compaction.reserveTokens`, max(max_tokens + 8192, a fifth of the window)).
+  Taking a variant's base maximum again goes back to `use: <name>`.
+- **The thinking level** (a reasoning model, in a harness with one: Pi): the
+  levels both the model (`capabilities.reasoning_levels`) and the harness
+  accept; default the level set now, else the one the harness starts at (Pi:
+  `low`), so taking it writes nothing. It goes in the session's
+  `llm.harness`, or in a variant when the entry fixes its own.
 - **The network**: none, `tor`, `direct`, or the egress the template
   configures (`vpn`, which needs its settings). None also drops what needs an
   egress (search, webfetch, a sidecar browser, github).

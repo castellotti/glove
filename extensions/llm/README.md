@@ -75,6 +75,11 @@ picks one with `use:` (edit it to switch):
   `models:` key, so an entry block copies between the two unchanged. A
   session's entry **replaces** a library entry of the same name whole (no
   merge between the two); give a variant its own name instead.
+- **A variant: `like:`.** An entry may name another (`like: big`, one without
+  its own `like`, in the session or the library) and is laid over it, as the
+  chosen entry is laid over the rest: `big-128k: {like: big, capabilities:
+  {context_window: 131072}}` changes the window and keeps the endpoint and key
+  where they are. `glove new` writes these when you pick a smaller context.
 - **Per-harness settings: `harnesses:`.** A library entry serves sessions of
   every harness, but `harness` holds one harness's native settings. An entry
   may instead (or also) set `harnesses: {pi: {compaction: {reserveTokens:
@@ -226,6 +231,12 @@ server from the host):
 - explicit `capabilities:` keys win and the probe fills the rest; a conflict is
   a warning, not an error. Vision can't be discovered through the OpenAI API,
   so a vision model on a generic server needs `capabilities: {vision: true}`.
+- `reasoning_levels` (never probed): the reasoning efforts a reasoning model
+  accepts, from `none, minimal, low, medium, high, xhigh, max`, e.g.
+  `capabilities: {reasoning: true, reasoning_levels: [xhigh, high, low]}` for a
+  server that fails on `none` and has no `medium`. Pi then offers only those
+  levels (its `off` sends `none`) and `glove new` asks among them; without it
+  Pi guesses (off, minimal, low, medium, high, xhigh).
 
 ## `glove check`: the server answers
 

@@ -214,3 +214,37 @@ def test_the_doctor_names_the_target(home, tmp_path):
     plan, _ = _plan(tmp_path, {**SHARED, "use": "local", "models": {"local": LOCAL}})
     a = next(x for x in plan.composition.active if x.name == "llm")
     assert "(use local)" in call_hook(plan.composition, a, "doctor", None)[0][2]
+
+
+# --- `like:` (a variant names its base) and `reasoning_levels` -------------------------------------
+
+
+def test_a_variant_is_laid_over_the_entry_it_is_like(home):
+    _library(home, lan={**LAN, "harnesses": {"pi": {"compaction": {"keepRecentTokens": 32000}}}})
+    eff = _eff({**SHARED, "use": "lan-128k", "models": {"lan-128k": {
+        "like": "lan", "capabilities": {"context_window": 131072},
+        "harnesses": {"pi": {"compaction": {"reserveTokens": 40960}}}}}})
+    assert eff["endpoint"] == "lan.test:8080" and eff["api_key"] == "keychain:test-lan"
+    assert eff["capabilities"] == {"vision": True, "context_window": 131072, "max_tokens": 32768}
+    assert eff["harness"]["compaction"] == {"reserveTokens": 40960, "keepRecentTokens": 32000}
+    assert "like" not in eff and eff["use"] == "lan-128k"
+
+
+@pytest.mark.parametrize("like", ["nope", "v", "w"])
+def test_like_names_another_entry_without_its_own_like(home, like):
+    _library(home, lan=LAN)
+    models = {"v": {"like": like}, "w": {"like": "lan"}}
+    with pytest.raises(ExtensionError, match="must name another entry"):
+        _eff({**SHARED, "use": "v", "models": models})
+
+
+@pytest.mark.parametrize("levels", [[], "xhigh", ["xhigh", "hot"], [{"xhigh": 1}]])
+def test_reasoning_levels_lists_known_efforts(home, tmp_path, levels):
+    with pytest.raises(ExtensionError, match="reasoning_levels must list"):
+        _plan(tmp_path, {**FLAT, "capabilities": {"reasoning": True, "reasoning_levels": levels}})
+
+
+def test_a_bad_like_in_the_library_names_the_library(home):
+    path = _library(home, lan=LAN, v={"like": "v"})
+    with pytest.raises(ExtensionError, match=f"{path}: models.v.like"):
+        _eff({**SHARED, "use": "v"})

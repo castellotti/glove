@@ -102,7 +102,7 @@ def test_every_default_leaves_a_bundled_template_byte_for_byte(home, name):
 def test_the_defaults_are_the_templates_choices(home):
     library(home)
     out, asked = run(SEARCH)
-    assert out == SEARCH and asked == ["model", "network", "search", "playwright", "vnc"]
+    assert out == SEARCH and asked == ["model", "context", "network", "search", "playwright", "vnc"]
 
 
 # --- the model ----------------------------------------------------------------------------------
@@ -310,3 +310,122 @@ def test_bad_template_paths(home, tmp_path):
         t.all_templates()
     (home / "config.yml").write_text(f"template_paths: [{tmp_path / 'missing'}]\n")
     assert "minimal" in t.all_templates()
+
+
+# --- the context size and the thinking level --------------------------------------------------
+
+THINK = {"provider": "openai-compatible", "location": "lan", "endpoint": "lan.test:8080", "model": "t-1",
+         "capabilities": {"context_window": 500000, "max_tokens": 65536, "reasoning": True,
+                          "reasoning_levels": ["xhigh", "high", "low"]},
+         "harnesses": {"pi": {"compaction": {"reserveTokens": 100000}}}}
+
+USE = """\
+glove: 3
+harness: pi
+extensions:
+  llm:
+    use: think                 # the model
+  observe: {}
+"""
+
+
+def test_a_reasoning_model_asks_the_levels_both_accept_and_the_harness_start_by_default(home):
+    library(home, {"think": THINK})
+    ask, _ = asker()
+    seen = {}
+    w.run(USE, lambda q: seen.setdefault(q.key, q) and ask(q))
+    assert [v for _, v in seen["thinking"].choices] == ["low", "high", "xhigh"]
+    assert seen["thinking"].default == "low" and seen["context"].default == 500000  # Pi starts at low
+    assert [v for _, v in seen["context"].choices] == [500000, 262144, 131072, 65536, 32768, w.OTHER]
+    assert run(USE)[0] == USE  # every default: the template as it is (`--yes`)
+    out, _ = run(USE, thinking="xhigh")  # the level: the session's own `harness`
+    assert added(USE, out) == ["    harness: {defaultThinkingLevel: xhigh}"]
+
+
+def test_a_level_already_set_is_the_default(home):
+    library(home, {"think": THINK})
+    text = USE.replace("  observe", "    harness:\n      defaultThinkingLevel: low\n  observe")
+    assert run(text)[0] == text
+    assert added(text, run(text, thinking="high")[0]) == ["      defaultThinkingLevel: high"]
+
+
+def test_a_smaller_context_is_a_variant_like_the_entry(home):
+    library(home, {"think": THINK})
+    out, _ = run(USE, context=131072, thinking="high")
+    llm = yaml.safe_load(out)["extensions"]["llm"]
+    assert llm["use"] == "think-128k" and llm["harness"] == {"defaultThinkingLevel": "high"}
+    assert llm["models"] == {"think-128k": {  # a reply of a quarter of the window, at most
+        "like": "think", "capabilities": {"context_window": 131072, "max_tokens": 32768},
+        "harnesses": {"pi": {"compaction": {"reserveTokens": 40960}}}}}
+    assert "lan.test" not in out  # names only: the library keeps the endpoint
+
+
+def test_a_small_context_caps_max_tokens_so_the_reserve_fits(home):
+    library(home, {"think": THINK})
+    llm = yaml.safe_load(run(USE, context=32768)[0])["extensions"]["llm"]
+    assert llm["models"]["think-32k"] == {
+        "like": "think", "capabilities": {"context_window": 32768, "max_tokens": 8192},
+        "harnesses": {"pi": {"compaction": {"reserveTokens": 16384}}}}
+
+
+def test_a_variant_is_measured_against_its_base(home):
+    library(home, {"think": THINK})
+    first = run(USE, context=131072)[0]
+    assert run(first)[0] == first  # its own window is the default
+    back = yaml.safe_load(run(first, context=500000)[0])["extensions"]["llm"]
+    assert back["use"] == "think"  # the maximum: the base itself, not a variant of the variant
+    llm = yaml.safe_load(run(first, context=65536)[0])["extensions"]["llm"]
+    assert llm["use"] == "think-64k" and llm["models"]["think-64k"]["like"] == "think"
+
+
+def test_a_variant_name_taken_by_another_entry_gets_a_number(home):
+    library(home, {"think": THINK, "think-128k": {"model": "other"}})
+    llm = yaml.safe_load(run(USE, context=131072)[0])["extensions"]["llm"]
+    assert llm["use"] == "think-128k-2" and list(llm["models"]) == ["think-128k-2"]
+
+
+def test_an_unknown_harness_still_asks_the_context(home):
+    library(home, {"think": THINK})
+    out, asked = run(USE.replace("harness: pi", "harness: pi9"), context=131072)
+    assert "thinking" not in asked
+    assert yaml.safe_load(out)["extensions"]["llm"]["models"]["think-128k"] == {
+        "like": "think", "capabilities": {"context_window": 131072, "max_tokens": 32768}}
+
+
+def test_the_menu_reads_a_variant_through_its_base(home):
+    library(home, {"other": {**THINK, "provider": "ollama"}, "v": {"like": "other"}})
+    llm = yaml.safe_load(USE)["extensions"]["llm"]
+    assert w.model_question({**llm, "provider": "openai-compatible"}, w.library()) is None  # its base: ollama
+    q = w.model_question(llm, w.library())
+    assert "t-1, 500K" in {v: t for t, v in q.choices}["v"]
+
+
+def test_other_asks_for_a_number(home):
+    library(home, {"think": THINK})
+    out, asked = run(USE, context=w.OTHER, tokens="100000")
+    assert asked[:3] == ["model", "context", "tokens"]
+    assert yaml.safe_load(out)["extensions"]["llm"]["use"] == "think-97k"
+    with pytest.raises(w.WizardError, match="from 1024 to 500000"):
+        run(USE, context=w.OTHER, tokens="600000")
+
+
+def test_a_level_the_entry_fixes_goes_in_a_variant(home):
+    fixed = {**THINK, "harnesses": {"pi": {"defaultThinkingLevel": "high"}}}
+    library(home, {"think": fixed})
+    assert run(USE)[0] == USE  # its own level is the default
+    llm = yaml.safe_load(run(USE, thinking="low")[0])["extensions"]["llm"]
+    assert llm["use"] == "think-low"
+    assert llm["models"]["think-low"] == {"like": "think", "harnesses": {"pi": {"defaultThinkingLevel": "low"}}}
+
+
+def test_a_variant_joins_the_templates_own_models(home):
+    library(home, {"think": THINK})
+    text = USE.replace("  observe", "    models:\n      mine: {model: m}\n  observe")
+    llm = yaml.safe_load(run(text, context=262144)[0])["extensions"]["llm"]
+    assert list(llm["models"]) == ["mine", "think-256k"] and llm["use"] == "think-256k"
+
+
+def test_no_level_without_reasoning_or_a_harness_level(home):
+    library(home, {"think": THINK, "plain": {**THINK, "capabilities": {"context_window": 8192}}})
+    assert "thinking" not in run(USE.replace("use: think ", "use: plain "))[1]
+    assert "thinking" not in run(USE.replace("harness: pi", "harness: vibe"))[1]

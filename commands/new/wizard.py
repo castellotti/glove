@@ -15,11 +15,13 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 from glove.api import foreign_writer, glove_home
-from glove.api.commands import PLACEHOLDER, discover
+from glove.api.commands import PLACEHOLDER, adapter_call, discover, get_profile
 
 NETWORKS = ("none", "vpn", "tor", "direct")  # the egress choices (an egress needing settings: only the template's)
 FEATURES = ("search", "playwright")  # asked with an egress: each needs one
 KEEP = "<as in the template>"  # the model answer that leaves the template's llm block as it is
+OTHER = "<other>"  # the context answer that asks for a number
+CONTEXT_STEPS = (262144, 131072, 65536, 32768)  # offered below a model's maximum
 
 
 class WizardError(ValueError):
@@ -30,8 +32,9 @@ class WizardError(ValueError):
 class Question:
     key: str  # its name where no terminal can ask it
     prompt: str
-    choices: tuple[tuple[str, Any], ...]  # (title, value); values all bool: a yes/no question
+    choices: tuple[tuple[str, Any], ...]  # (title, value); values all bool: a yes/no question; none: typed
     default: Any
+    check: Callable[[str], bool | str] | None = None  # a typed answer: True, or why it is refused
 
 
 Ask = Callable[[Question], Any]
@@ -157,8 +160,13 @@ def library() -> dict[str, dict]:
 # --- the model ----------------------------------------------------------------------------
 
 
+def _sub(entry: dict, key: str) -> dict:
+    """`entry[key]` where it is a mapping, else {}."""
+    return entry.get(key) if isinstance(entry.get(key), dict) else {}
+
+
 def _title(name: str, entry: dict, where: str) -> str:
-    caps = entry.get("capabilities") if isinstance(entry.get("capabilities"), dict) else {}
+    caps = _sub(entry, "capabilities")
     bits = [str(entry["model"])] if isinstance(entry.get("model"), str) else []
     if isinstance(ctx := caps.get("context_window"), int):
         bits.append(f"{ctx // 1000}K")
@@ -175,10 +183,12 @@ def model_question(llm: dict, lib: dict[str, dict]) -> Question | None:
     """The template's own `models:`, then the library's entries that fit (one setting its own
     `provider` only where the template's is unset or the same), then the template's flat block."""
     own = _own(llm)
+    pool = {**lib, **own}
     fixed = llm.get("provider") if llm.get("provider") != PLACEHOLDER else None
-    choices = [(_title(n, e, "template"), n) for n, e in own.items()]
-    choices += [(_title(n, e, "library"), n) for n, e in lib.items()
-                if n not in own and (fixed is None or e.get("provider", fixed) == fixed)]
+    seen = {n: resolved(pool, n) for n in pool}
+    choices = [(_title(n, seen[n], "template"), n) for n in own]
+    choices += [(_title(n, seen[n], "library"), n) for n in lib
+                if n not in own and (fixed is None or seen[n].get("provider", fixed) == fixed)]
     if not choices:
         return None
     default = llm.get("use")  # the template's choice
@@ -200,6 +210,100 @@ def apply_model(text: str, llm: dict, name: str, entry: dict) -> str:
     if "use" in llm:
         return set_key(text, path, "use", name)
     return insert_key(text, path, f"use: {name}   # a name from `models:` or ~/.glove/profiles/llm.yml", first=True)
+
+
+# --- the context size and the thinking level: the chosen entry's own, else a variant of it ---------
+
+
+def _base(pool: dict[str, dict], name: str) -> str:
+    """The entry a variant is `like` (one in the pool, not itself), else `name`."""
+    like = str(pool[name].get("like"))
+    return like if like in pool and like != name else name
+
+
+def resolved(pool: dict[str, dict], name: str, harness: str = "") -> dict:
+    """The entry as llm sees it in a `harness` session: laid over its `like`, with that harness's
+    `harnesses` block laid over its `harness` (llm's `settings` hook decides; this only reads)."""
+    entry = dict(pool[name])
+    entry.pop("like", None)
+    if (base := _base(pool, name)) != name:
+        entry = _overlay(pool[base], entry)
+    if isinstance(own := (entry.pop("harnesses", None) or {}).get(harness), dict):
+        entry["harness"] = _overlay(_sub(entry, "harness"), own)
+    return entry
+
+
+def _overlay(base: dict, top: dict) -> dict:
+    out = dict(base)
+    for k, v in top.items():
+        if v is None:
+            out.pop(k, None)
+        else:
+            out[k] = _overlay(out[k] if isinstance(out.get(k), dict) else {}, v) if isinstance(v, dict) else v
+    return out
+
+
+def _tokens(top: int) -> Callable[[str], bool | str]:
+    def check(typed: str) -> bool | str:
+        n = int(typed) if typed.strip().isdigit() else 0
+        return 1024 <= n <= top or f"a number of tokens from 1024 to {top}"
+    return check
+
+
+def _int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def context_questions(top: Any, now: Any) -> tuple[Question, Callable[[], Question]] | None:
+    """The context window: the model's maximum `top` or less (default: `now`, the one set, else the
+    maximum); `OTHER` asks for a number."""
+    if (top := _int(top)) is None:
+        return None
+    steps = [(f"{n:,}", n) for n in CONTEXT_STEPS if n < top]
+    if (now := _int(now)) is not None and 1024 <= now < top and now not in CONTEXT_STEPS:
+        steps = sorted([*steps, (f"{now:,}", now)], key=lambda c: -c[1])
+    q = Question("context", "Context window (tokens)", ((f"{top:,} (the model's maximum)", top), *steps,
+                                                        ("other: type a number", OTHER)),
+                 now if now is not None and 1024 <= now <= top else top)
+    return q, lambda: Question("tokens", f"Context window (tokens, at most {top:,})", (), str(top), _tokens(top))
+
+
+def thinking_question(profile: Any, caps: dict, now: dict) -> tuple[str, Question, str] | None:
+    """(the harness's setting, the question, the level it starts at unless set) for a reasoning model
+    in a harness that has a level (its adapter's `thinking`): the levels both accept; default the one
+    `now` (its settings) sets, else the harness's own start, so taking it writes nothing."""
+    if profile is None or not caps.get("reasoning"):
+        return None
+    got = adapter_call(profile, "thinking", caps.get("reasoning_levels"))
+    if not got or not got[1]:
+        return None
+    setting, levels, start = got
+    default = now.get(setting) if now.get(setting) in levels else start
+    return setting, Question("thinking", "Thinking level", tuple((lvl, lvl) for lvl in levels), default), start
+
+
+def add_variant(text: str, llm: dict, variant: str, entry: dict) -> str:
+    """A session `models:` entry (names only: what the library holds stays there)."""
+    path = ("extensions", "llm")
+    line = yaml.safe_dump({variant: entry}, default_flow_style=True, width=4096, sort_keys=False).strip()[1:-1]
+    if isinstance(llm.get("models"), dict) and llm["models"]:
+        return insert_key(text, (*path, "models"), line)
+    if "models" in llm:
+        text = delete_key(text, path, "models")
+    return insert_key(text, path, f"models: {{{line}}}")
+
+
+def apply_level(text: str, llm: dict, setting: str, level: str) -> str:
+    """`harness: {<setting>: level}` in the session's llm block (shared by every target)."""
+    path = ("extensions", "llm")
+    own = llm.get("harness")
+    if isinstance(own, dict) and setting in own:
+        return set_key(text, (*path, "harness"), setting, level)
+    if isinstance(own, dict) and (own or _is_flow(text, own)):
+        return insert_key(text, (*path, "harness"), f"{setting}: {level}")
+    if "harness" in llm:
+        text = delete_key(text, path, "harness")
+    return insert_key(text, path, f"harness: {{{setting}: {level}}}")
 
 
 # --- the network and what needs it --------------------------------------------------------
@@ -288,6 +392,56 @@ def apply_vnc(text: str, on: bool) -> str:
 # --- the whole run --------------------------------------------------------------------------
 
 
+def _size_and_level(text: str, answer: Callable[[Question], Any], name: str, pool: dict[str, dict],
+                    harness: str) -> str:
+    """Q3 and Q5 for the chosen entry, measured against its base (the entry, or what a variant is
+    `like`): the base as it is, `use:` the base; a smaller context or a level the base fixes, a variant
+    of it (one already in the pool when the same); a level it leaves open, the session's `harness`."""
+    try:
+        profile = get_profile(harness)
+    except ValueError:  # unknown or missing: `glove check` says so; nothing harness-specific is asked
+        profile = None
+    base = _base(pool, name)
+    cur, top = resolved(pool, name, harness), resolved(pool, base, harness)
+    caps, top_caps, fixed = _sub(cur, "capabilities"), _sub(top, "capabilities"), _sub(cur, "harness")
+    llm = _load(text)["extensions"]["llm"]
+    body: dict[str, Any] = {}
+    own: dict[str, Any] = {}  # the variant's `harnesses: {<harness>: …}`
+    suffix = ""
+    if qs := context_questions(top_caps.get("context_window"), caps.get("context_window")):
+        size = answer(qs[0])
+        if size == OTHER:
+            size = int(answer(qs[1]()))
+        if size != top_caps["context_window"]:
+            body["capabilities"] = {"context_window": size}
+            if (mt := _int(top_caps.get("max_tokens"))) is not None and mt > size // 4:  # room to read
+                body["capabilities"]["max_tokens"] = mt = size // 4
+            if profile is not None and mt is not None:
+                own.update(adapter_call(profile, "context_settings", size, mt, default=None) or {})
+            suffix += f"-{size // 1024}k"
+    shared = _sub(llm, "harness")
+    if got := thinking_question(profile, caps, {**shared, **fixed}):
+        setting, q, start = got
+        level = answer(q)
+        if setting in fixed:  # the entry (or its variant) fixes it: it wins over the session's
+            if level != _sub(top, "harness").get(setting):
+                own[setting] = level
+                suffix += f"-{level}"
+        elif level != shared.get(setting) and (setting in shared or level != start):
+            text = apply_level(text, llm, setting, level)
+            llm = _load(text)["extensions"]["llm"]
+    target = base
+    if body or own:
+        want = {"like": base, **body, **({"harnesses": {harness: own}} if own else {})}
+        target, n = base + suffix, 1
+        while target in pool and pool[target] != want:  # a name taken by another entry
+            n += 1
+            target = f"{base}{suffix}-{n}"
+        if target not in pool:
+            text = add_variant(text, llm, target, want)
+    return text if target == name else set_key(text, ("extensions", "llm"), "use", target)
+
+
 def run(text: str, ask: Ask, use: str | None = None) -> tuple[str, list[tuple[str, str]]]:
     """(the session file's text, the answers as (question, answer title))."""
     doc = _load(text)
@@ -299,6 +453,11 @@ def run(text: str, ask: Ask, use: str | None = None) -> tuple[str, list[tuple[st
 
     def answer(q: Question, given: Any = None) -> Any:
         value = ask(q) if given is None else given
+        if not q.choices:  # typed
+            if (why := q.check(str(value)) if q.check else True) is not True:
+                raise WizardError(f"{q.key}: {value!r}: {why}")
+            answers.append((q.prompt, str(value)))
+            return value
         title = next((t for t, v in q.choices if v == value), None)
         if title is None:
             raise WizardError(f"{q.key}: {value!r} is not one of {', '.join(str(v) for _, v in q.choices)}")
@@ -309,8 +468,11 @@ def run(text: str, ask: Ask, use: str | None = None) -> tuple[str, list[tuple[st
     q = model_question(llm, lib := library()) if isinstance(llm, CommentedMap) else None
     if q is None and use is not None:
         raise WizardError("--use: this template's llm block has no named targets, and the library has none that fit")
-    if q is not None and (name := answer(q, use)) != KEEP and name != llm.get("use"):
-        text = apply_model(text, llm, name, {**lib, **_own(llm)}[name])
+    if q is not None and (name := answer(q, use)) != KEEP:
+        pool = {**lib, **_own(llm)}
+        if name != llm.get("use"):
+            text = apply_model(text, llm, name, resolved(pool, name))
+        text = _size_and_level(text, answer, name, pool, str(doc.get("harness") or ""))
 
     q = network_question(exts, manifests)
     if q is not None and (net := answer(q)) != q.default:
