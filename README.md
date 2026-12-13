@@ -8,7 +8,7 @@ extension, skill, or MCP server it spawns - can only touch the host directories
 you explicitly exposed, can only reach the network endpoints you explicitly
 allowed, and cannot escalate privilege.
 
-**A session is a directory.** `glove new <template> <dir>` materializes one:
+**A session is a directory.** `glove new` materializes one from a template:
 one file you edit (`glove-session.yml`), a `work/` folder the agent sees as
 `/work`, and glove's private state in `.glove/`. `glove up` builds and starts it.
 Delete the directory and the session is gone.
@@ -56,7 +56,7 @@ deletes the session (only a registry row, and what an extension explicitly
 exports, stays under `~/.glove`; `glove gc` removes those).
 
 ```sh
-glove new minimal ~/work/research-1     # glove-session.yml, work/, .glove/ (0700)
+glove new ~/work/research-1 -t minimal # glove-session.yml, work/, .glove/ (0700)
 cd ~/work/research-1
 $EDITOR glove-session.yml               # the ONE file you edit (set the llm <set-me>s)
 glove check                             # schema, secrets exist (never read), doctor, the LLM server answers
@@ -65,8 +65,35 @@ glove up                                # build → sidecars → resolve model �
 glove down                              # stop (glove rm: also delete .glove/)
 ```
 
-`glove new` takes a bundled template (`templates/`: `minimal`, `pi-search`, `pi-rag`, `browse-watch`, `corporate`, `claude-code`, `vibe-search`), a path to a
-directory or file, or a git URL. Templates are *materialized*, not inherited:
+`glove new [DIR]` (DIR default: `.`) asks, with arrow-key menus, for the
+template, the model, the network, web search and the browser (and whether to
+watch it over noVNC); every default is the template's own choice, so Enter
+throughout copies the template as it is. `-t` takes a template: a bundled one
+(`templates/`: `minimal`, `pi-search`, `pi-rag`, `browse-watch`, `corporate`,
+`claude-code`, `vibe-search`), a private one, a unique part of a name (`-t
+search` with two matches opens the menu with those two), a path to a directory
+or file, or a git URL.
+
+- **Private templates**: `template_paths: [~/my-templates]` in
+  `~/.glove/config.yml`. Each subdirectory with a `glove-session.yml` is a
+  template, named without a `glove-template-` prefix; one shadows a bundled
+  template of the same name.
+- **The model** menu lists the template's own `models:` and the entries of
+  `~/.glove/profiles/llm.yml` ([extensions/llm/README.md](extensions/llm/README.md)
+  "Several models") that fit, and writes only `use: <name>`: the endpoint and
+  key reference stay in the library, so the session file can be shared.
+- **The network**: none, `tor`, `direct`, or the egress the template
+  configures (`vpn`, which needs its settings). None also drops what needs an
+  egress (search, webfetch, a sidecar browser, github).
+- `--use NAME` answers the model question; `--yes` takes every default, no
+  questions. Without a terminal, and without `--yes`, it refuses and names the
+  questions rather than waiting.
+- The file is edited line by line: comments, flow style and commented-out
+  alternatives stay as the template has them.
+- The old form, `glove new TEMPLATE DIR`, still copies the template with no
+  questions (with a note: it is going away).
+
+Templates are *materialized*, not inherited:
 the file is a full copy, so upgrading glove never silently widens a session.
 `glove check` warns when the template changed since, and `glove new --diff`
 shows how.
@@ -213,8 +240,8 @@ Session commands take an optional directory; without one they use the nearest
 `commands/<name>/` ([commands/README.md](commands/README.md)); core only mounts them.
 
 ```
-glove new <template|path|git-url> [DIR]      # materialize a session (DIR default: .)
-glove new --diff <any> [DIR]                 # how the template changed since `glove new`
+glove new [DIR] [-t TEMPLATE] [--use NAME] [--yes]   # materialize a session, asking (DIR default: .)
+glove new --diff [DIR]                       # how the template changed since `glove new`
 glove check [DIR] [--no-container] [--offline]   # schema, placeholders, secrets exist, doctor; the LLM
                                              # server lists the model, asked from a throwaway container
                                              # (--offline: contact nothing)
@@ -791,7 +818,7 @@ resume, with a `min_free` reserve on the host disk
 `glove down` (or `glove downloads mark` mid-session) stamps the quarantine
 attribute on new files there and in the browser's `browser-output/`, so
 Gatekeeper vets one opened from Finder.
-The `pi-search` template puts it together: `glove new pi-search <dir>`.
+The `pi-search` template puts it together: `glove new <dir> -t pi-search`.
 
 **`corporate`** is a netgate proxy that resolves and dials destinations itself
 (`dns: host` follows the VPN's split DNS through Docker Desktop / Podman
@@ -805,7 +832,7 @@ gateway, cloud metadata and the session's own network stay refused even inside
 an allowed range. `tcp: [{name: git-ssh, to: "git.example.internal:22"}]` adds
 raw TCP endpoints (`glove-<id>-git-ssh:22`). `glove up` checks that
 `https://example.com` is refused through it, and that `probe_url` (if set)
-answers. Template: `glove new corporate <dir>`; details in
+answers. Template: `glove new <dir> -t corporate`; details in
 [extensions/corporate/README.md](extensions/corporate/README.md).
 
 ### Network observability: `observe` (read) and `filter` (write)
@@ -991,7 +1018,7 @@ OCR'ing scans and images, and `kstore ask` retrieves passages with citations
 `rag-parse` and `rag-query` skills. Embeddings run in-process (fastembed) from `models_dir`, a
 read-only mount filled once by `glove rag fetch-model`; `obsidian_dir` (a
 claude-obsidian checkout, read-only) adds its vault-synthesis skills. No egress
-provider is needed. Template: `glove new pi-rag <dir>`; details in
+provider is needed. Template: `glove new <dir> -t pi-rag`; details in
 [extensions/rag/README.md](extensions/rag/README.md).
 
 ### Plugins and skills: `skills`
@@ -1109,7 +1136,7 @@ the hosts in `login.domains` (`storage_state`) and the named `login.capture`
 values (for plugin relays), each in the Keychain, never printed or on disk. The
 sidecar starts from the stored session (`profile: ephemeral`), and the tools
 that would hand it to the model are refused. Template:
-`glove new browse-watch <dir>`; details in
+`glove new <dir> -t browse-watch`; details in
 [extensions/playwright/README.md](extensions/playwright/README.md).
 
 ### Relays: `github`, `ssh` (and the `relay` library)
@@ -1358,7 +1385,7 @@ against a remote OpenAI-compatible LLM over an SSH tunnel plus a dedicated heade
 Playwright browser, including the `@playwright/mcp` `--browser` channel gotcha and
 the `--executable-path` fix - see **[docs/pi-remote-llm.md](docs/pi-remote-llm.md)**
 and start from **[docs/examples/pi-remote-llm.glove-session.yml](docs/examples/pi-remote-llm.glove-session.yml)**
-(`glove new docs/examples/pi-remote-llm.glove-session.yml <dir>`).
+(`glove new <dir> -t docs/examples/pi-remote-llm.glove-session.yml`).
 
 Runnable presets live in **[docs/examples/](docs/examples/)**.
 
@@ -1369,7 +1396,7 @@ state rather than guessing.
 
 - **Environments became session directories.** `glove init/run`, `--name`,
   `~/.glove/envs/` and `~/.glove/homes/` are gone. Create a session with
-  `glove new <template> <dir>` and copy the old values into its
+  `glove new <dir> -t <template>` and copy the old values into its
   `glove-session.yml`. A v2 `~/.glove/registry.json` is refused; move it aside.
 - **Old keys are refused with a pointer:** `model`/`llm_service`/`llm_api_key`/
   `host_gateway` → `extensions.llm`; `services`/`net`/`observe` →

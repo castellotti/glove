@@ -6,7 +6,7 @@ mode). Its only way out is the session's egress (direct, vpn or tor); the
 harness reaches it only through the Playwright MCP.
 
 ```sh
-glove new browse-watch ~/work/tickets && cd ~/work/tickets
+glove new ~/work/tickets -t browse-watch && cd ~/work/tickets
 $EDITOR glove-session.yml        # llm settings (every <set-me>), pick the egress
 glove check && glove up
 glove playwright view            # in another terminal: the live browser, view-only

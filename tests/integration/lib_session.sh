@@ -128,7 +128,7 @@ stub_session() {
   local dir="$1" harness="$2" enforcer="$3" extra="${4:-}" port="${STUB_PORT:-18080}"
   stub_llm "$harness" "$port"
   [ -z "$STUB_PY" ] || launch_stub "$port" "$dir.stub.log"
-  uv run --quiet --project "$ROOT" glove new minimal "$dir" >/dev/null || return 1
+  uv run --quiet --project "$ROOT" glove new "$dir" -t minimal --yes >/dev/null || return 1
   printf 'glove: 3\ntemplate: minimal\nruntime: %s\nharness: %s\nenforcer: %s\nenv: %s\nextensions:\n  llm: %s\n%b' \
     "${RT:-docker}" "$(harness_of "$harness")" "$enforcer" "$SESSION_ENV" "$LLM" "$extra" > "$dir/glove-session.yml"
   [ -z "$STUB_PY" ] || wait_stub "$port" "$dir.stub.log"

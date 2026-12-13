@@ -6,7 +6,7 @@ a sidecar Chromium (`browser_*` tools) through a direct egress, and Python (uv) 
 Node (pnpm, Playwright with a baked Chromium) in the image.
 
 ```sh
-glove new claude-code ~/work/project-1 && cd ~/work/project-1
+glove new ~/work/project-1 -t claude-code && cd ~/work/project-1
 $EDITOR glove-session.yml        # every <set-me>: the two Keychain services
 claude setup-token               # on the host, once: a subscription token
 glove keychain set <service>     # for each keychain:<service> you referenced

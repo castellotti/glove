@@ -40,8 +40,8 @@ def _library(home, text: str | None = None, **models) -> Path:
     return path
 
 
-def _eff(given: dict) -> dict:
-    return validate_settings(discover()["llm"], given)
+def _eff(given: dict, harness: str = "pi") -> dict:
+    return validate_settings(discover()["llm"], given, harness)
 
 
 # --- planning ----------------------------------------------------------------------------
@@ -103,6 +103,23 @@ def test_mappings_merge_and_a_null_removes(home):
     got = _eff({**BASE, "api_key": "keychain:shared", "harness": {"a": 1, "c": {"k": 30000, "r": 1}}, "use": "x",
                 "models": {"x": {"api_key": None, "harness": {"a": None, "c": {"r": 81920}, "d": {"e": None}}}}})
     assert got["api_key"] is None and got["harness"] == {"c": {"k": 30000, "r": 81920}, "d": {}}
+
+
+@pytest.mark.parametrize(("harness", "want"), [
+    ("pi", {"a": 1, "c": {"k": 1, "r": 2}}),
+    ("vibe", {"a": 1, "c": {"k": 1}, "v": True}),
+    ("claude-code", {"a": 1, "c": {"k": 1}}),
+])
+def test_an_entry_sets_each_harness_its_own_settings(home, harness, want):
+    _library(home, x={"harness": {"c": {"k": 1}}, "harnesses": {"pi": {"c": {"r": 2}}, "vibe": {"v": True}}})
+    got = _eff({**BASE, "harness": {"a": 1}, "use": "x"}, harness)
+    assert got["harness"] == want and "harnesses" not in got
+
+
+@pytest.mark.parametrize("bad", ["x", {"pi": "x"}])
+def test_harnesses_maps_a_harness_to_settings(home, bad):
+    with pytest.raises(ExtensionError, match=r"llm.models.x.harnesses must map a harness name"):
+        _eff({**BASE, "use": "x", "models": {"x": {"harnesses": bad}}})
 
 
 @pytest.mark.parametrize(("shared", "entry", "want"), [

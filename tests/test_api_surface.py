@@ -66,6 +66,7 @@ COMMANDS = {
     "SESSION_FILE": "str",
     "SessionError": "class(ConfigError)",
     "SubnetTaken": "class(Exception)",
+    "TEMPLATES_DIR": "PosixPath",
     "VERSION": "str",
     "autodetect_provider": "() -> 'str'",
     "build_session_plan": "(cfg: 'Config', *, home_dir: 'str', cwd: 'str | None' = None, uid: 'int | None' = None, "
@@ -100,8 +101,10 @@ COMMANDS = {
               "secrets: 'dict[str, str]', prepare: 'Callable[[], None] | None' = None) -> 'None'",
     "load_registry": "() -> 'list[SessionEntry]'",
     "load_session_file": "(sd: 'SessionDir') -> 'dict[str, Any]'",
+    "load_user_config": "() -> 'UserConfig'",
     "mark_downloads": "(sd: 'SessionDir') -> 'quarantine.Marked | None'",
-    "materialize_session": "(spec: 'str', dest: 'Path') -> 'tuple[SessionDir, str]'",
+    "materialize_session": "(spec: 'str', dest: 'Path', edit: 'Callable[[str], str] | None' = None) "
+                           "-> 'tuple[SessionDir, str]'",
     "materialize_plan": "(sd: 'SessionDir', sid: 'str', cfg, *, resume: 'bool' = False, session: 'str | None' = None, "
                         "home: 'bool' = True, overrides: 'frozenset[str]' = frozenset(), launch: 'bool' = False)",
     "now": "() -> 'str'",

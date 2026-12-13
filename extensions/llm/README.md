@@ -75,6 +75,12 @@ picks one with `use:` (edit it to switch):
   `models:` key, so an entry block copies between the two unchanged. A
   session's entry **replaces** a library entry of the same name whole (no
   merge between the two); give a variant its own name instead.
+- **Per-harness settings: `harnesses:`.** A library entry serves sessions of
+  every harness, but `harness` holds one harness's native settings. An entry
+  may instead (or also) set `harnesses: {pi: {compaction: {reserveTokens:
+  40000}}}`: the session's harness's block is laid over the entry's `harness`,
+  and the other harnesses' blocks are dropped, so a Vibe session choosing that
+  entry gets no Pi settings in its `config.toml`.
 - **Every entry is checked**, chosen or not, in any session with a `use:`: an
   unknown key, or an `api_key` that is not a reference, in a target you are not
   using fails `glove check` now, not on the day you switch. (The values of the

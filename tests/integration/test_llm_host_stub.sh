@@ -13,7 +13,7 @@ PORT="${STUB_PORT:-18080}"
 . "$ROOT/tests/integration/lib_session.sh"
 driver_init llmstub
 start_stub "$PORT" "$TMPROOT/stub.log" llm_stub.py || exit 1
-uv run --project "$ROOT" glove new minimal "$S" >/dev/null
+uv run --project "$ROOT" glove new "$S" -t minimal --yes >/dev/null
 cat > "$S/glove-session.yml" <<YAML
 glove: 3
 template: minimal

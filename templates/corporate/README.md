@@ -8,7 +8,7 @@ container traffic through the host's network stack, so the VPN's routes and
 split DNS apply).
 
 ```sh
-glove new corporate ~/work/corp-1 && cd ~/work/corp-1
+glove new ~/work/corp-1 -t corporate && cd ~/work/corp-1
 $EDITOR glove-session.yml        # llm + corporate allowlist (every <set-me>)
 glove check && glove up
 ```

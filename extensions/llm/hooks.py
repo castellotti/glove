@@ -71,9 +71,10 @@ API_PATHS = {
     "mistral-conversations": [("POST", "/chat/completions"), ("POST", "/conversations")],
 }
 AUTH_PORT = 8080  # llm-auth's listener, and the harness's `llm` port for a cloud provider
-# What a `models:` entry may set: any setting but the choice itself
+# What a `models:` entry may set: any setting but the choice itself, and `harnesses`
+# (harness name → that harness's `harness` settings: a library entry serves every harness)
 ENTRY_KEYS = frozenset(yaml.safe_load((Path(__file__).parent / "extension.yml").read_text())["settings"]) - {
-    "use", "models"}
+    "use", "models"} | {"harnesses"}
 
 
 class LlmError(ValueError):
@@ -276,6 +277,9 @@ def _check_entries(where: str, entries: dict[str, Any]) -> None:
             raise LlmError(f"{where}.{n} must be a mapping of settings")
         if bad := sorted(set(entry) - ENTRY_KEYS):
             raise LlmError(f"{where}.{n}: unknown setting(s) {bad} (known: {sorted(ENTRY_KEYS)})")
+        per = entry.get("harnesses")
+        if per is not None and not (isinstance(per, dict) and all(isinstance(v, dict) for v in per.values())):
+            raise LlmError(f"{where}.{n}.harnesses must map a harness name to its settings")
         if isinstance(key := entry.get("api_key"), str) and not is_secret_ref(key):
             raise LlmError(f"{where}.{n}.api_key is a secret: use a reference (keychain:<service> | env:<VAR>)")
 
@@ -301,6 +305,9 @@ def settings(ctx: HookContext, given: dict[str, Any]) -> dict[str, Any]:
     _check_entries(f"{path}: models", lib)
     if (entry := {**lib, **mine}.get(name := str(use))) is None:  # a session entry replaces the library's whole
         raise LlmError(f"llm.use: {name!r} is not in models (session: {sorted(mine)}; {path}: {sorted(lib)})")
+    entry = dict(entry)
+    if (own := (entry.pop("harnesses", None) or {}).get(ctx.harness)) is not None:  # this harness's only
+        entry["harness"] = _overlay(entry.get("harness") or {}, own)
     return _overlay({**rest, "use": name}, entry)
 
 

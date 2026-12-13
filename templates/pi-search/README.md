@@ -5,7 +5,7 @@ Private web research with Pi: `web_search` (a per-session SearXNG) and
 VPN tunnel by default (Tor or direct are one line away).
 
 ```sh
-glove new pi-search ~/work/research-1 && cd ~/work/research-1
+glove new ~/work/research-1 -t pi-search && cd ~/work/research-1
 $EDITOR glove-session.yml        # llm + vpn settings (every <set-me>)
 glove keychain set <service>     # for each keychain:<service> you referenced
 glove check && glove up

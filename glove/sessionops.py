@@ -249,7 +249,7 @@ def materialize_plan(sd: SessionDir, sid: str, cfg, *, resume: bool = False, ses
             err.print(f"[yellow]⚠ work/{o.name}/ has files that /work/{o.name} no longer shows: it is now "
                       f"{o.host}; move them there[/yellow]")
     if prev_cfg is not None:
-        widened = widening_warnings(prev_cfg, replace(cfg, extensions=own_extensions(cfg.extensions)))
+        widened = widening_warnings(prev_cfg, replace(cfg, extensions=own_extensions(cfg.extensions, cfg.harness)))
         if widened:
             err.print("[yellow]⚠ resuming with broader access than the original session; prior "
                       "conversation context will run with the new grants:[/yellow]")
@@ -318,16 +318,16 @@ def materialize_plan(sd: SessionDir, sid: str, cfg, *, resume: bool = False, ses
         resolved["bind_layer"] = plan.bind_layer
     sdm.write_effective(sd.effective, cfg, resolved)
     if not sd.baseline.exists():
-        sdm.write_effective(sd.baseline, replace(cfg, extensions=own_extensions(cfg.extensions)))
+        sdm.write_effective(sd.baseline, replace(cfg, extensions=own_extensions(cfg.extensions, cfg.harness)))
     home_files = render_home(cfg, plan, sd.home) if home else []
     return plan, rendered.compose_yaml, home_files
 
 
-def own_extensions(exts: dict) -> dict:
+def own_extensions(exts: dict, harness: str) -> dict:
     """The `extensions:` map with each extension's `settings` hook applied (`own_settings`): what the
     baseline, the widening check and the `<set-me>` scan see (llm: the chosen target, not every one)."""
     found = discover()
-    return {n: own_settings(found[n], g) if n in found else g for n, g in exts.items()}
+    return {n: own_settings(found[n], g, harness) if n in found else g for n, g in exts.items()}
 
 
 def placeholders_to_set(raw) -> list[str]:
@@ -335,7 +335,7 @@ def placeholders_to_set(raw) -> list[str]:
     does not choose; in the library entry it does)."""
     if isinstance(raw, dict) and isinstance(exts := raw.get("extensions"), dict):
         with contextlib.suppress(ConfigError):  # planning says what is wrong
-            raw = {**raw, "extensions": own_extensions(exts)}
+            raw = {**raw, "extensions": own_extensions(exts, str(raw.get("harness") or ""))}
     return sdm.placeholders_left(raw)
 
 

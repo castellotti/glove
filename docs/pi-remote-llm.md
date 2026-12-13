@@ -11,7 +11,7 @@ Start a session from **[`docs/examples/pi-remote-llm.glove-session.yml`](example
 this doc explains the pieces.
 
 ```sh
-glove new <glove-repo>/docs/examples/pi-remote-llm.glove-session.yml ~/work/remote-1
+glove new ~/work/remote-1 -t <glove-repo>/docs/examples/pi-remote-llm.glove-session.yml
 cd ~/work/remote-1
 $EDITOR glove-session.yml      # remote host, model, key reference
 glove check                    # schema, secrets exist, doctor + the extensions' checks
